@@ -1,0 +1,39 @@
+# Backend of the street light map: the public API of lights.giope.re.
+#
+# OpenStreetMap data and the database live in the OSM updater stack
+# (github.com/giopera/osm-updater): start that one first. This one joins its
+# Docker network "osm", registers its feed with the updater and reads it from
+# the updater's PostGIS. It stores nothing itself.
+#
+# Start with:  docker compose up -d
+# The API listens on 127.0.0.1:${API_PORT:-8083}; point your reverse proxy
+# (api-lights.giope.re) at it.
+name: street-light
+
+services:
+  api:
+    image: ${IMAGE:-ghcr.io/giopera/osmstreetlight:latest}
+    build: ./backend
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Login made with: docker compose exec updater osm-updater add-client lights  (in the osm-updater stack)
+      DATABASE_URL: ${LIGHTS_DATABASE_URL:?set LIGHTS_DATABASE_URL in .env}
+      UPDATER_URL: ${UPDATER_URL:-http://osm-updater:8000}
+    networks: [osm]
+    ports:
+      - "127.0.0.1:${API_PORT:-8083}:8000"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/lights", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+networks:
+  osm:
+    external: true

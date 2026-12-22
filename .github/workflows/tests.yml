@@ -1,0 +1,33 @@
+name: tests
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgis/postgis:16-3.5
+        env:
+          POSTGRES_USER: lights
+          POSTGRES_PASSWORD: lights
+          POSTGRES_DB: geo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U lights" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://lights:lights@localhost:5432/geo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: go vet ./...
+        working-directory: backend
+      - run: go test -count=1 ./...
+        working-directory: backend
+      # Only builds: the image is published from master.
+      - run: docker build backend
