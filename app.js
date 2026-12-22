@@ -208,7 +208,9 @@
     const px = (z) => ["/", ["max", 9, ["+", 32 + 12 * (z - DETAIL_ZOOM), ["*", 12, ["get", "size"]]]], ICON];
     const symbol = { "icon-image": ["concat", "light|", ["get", "icon"]], "icon-allow-overlap": true, "icon-ignore-placement": true,
       "icon-size": ["interpolate", ["linear"], ["zoom"], 14, px(14), 22, px(22)], "icon-rotate": ["get", "rot"], "icon-rotation-alignment": "map",
-      "icon-anchor": ["case", ["get", "corner"], "top-left", "center"] };
+      "icon-anchor": ["case", ["get", "corner"], "top-left", "center"],
+      // nel faro direzionale la lampada è a 1/16 dal bordo: si riporta sul punto
+      "icon-offset": ["case", ["get", "corner"], ["literal", [-ICON / 16, -ICON / 16]], ["literal", [0, 0]]] };
     map.addLayer({ id: "lights", type: "symbol", source: "lights", filter: ["!", ["get", "flash"]], layout: symbol });
     map.addLayer({ id: "blink", type: "symbol", source: "lights", filter: ["get", "flash"], layout: symbol });
     map.addLayer({ id: "refs", type: "symbol", source: "lights", minzoom: 16.5, filter: ["!=", ["get", "ref"], ""],
@@ -243,7 +245,7 @@
     const q = (layers) => map.queryRenderedFeatures(e.point, { layers: layers.filter((l) => map.getLayer(l)) });
     const dist = (f) => { const p = map.project(f.geometry.coordinates); return Math.hypot(p.x - e.point.x, p.y - e.point.y); };
     const light = q(["lights", "blink"]).sort((a, b) => dist(a) - dist(b))[0];
-    if (light) return openLight(light.properties.id);
+    if (light) return openLight(light.properties.id, UI.pointOf(light));
     const street = q(["streets-solid", "streets-dashed", "streets-dotted", "areas"])[0];
     if (street) openStreet(street.properties.id, e.lngLat);
   });
@@ -314,7 +316,7 @@
           needed.add(icon);
           blinking = blinking || l.flash;
           points.push({ type: "Feature", geometry: { type: "Point", coordinates: s.pos },
-            properties: { id: f.id, icon, corner, size: sizeOf(l), ref: s.ref, flash: l.flash,
+            properties: { id: f.id, lon: s.pos[0], lat: s.pos[1], icon, corner, size: sizeOf(l), ref: s.ref, flash: l.flash,
               rot: Number.isFinite(s.direction) && l.source !== "xmas" ? s.direction - (corner ? 135 : 0) : 0 } });
         }
       }
@@ -371,12 +373,12 @@
   const footer = (type, f, at) => `<div class="links"><a href="https://www.openstreetmap.org/${type}/${f.num}" target="_blank" rel="noopener">OSM ${type}/${f.num}</a></div>
       ${UI.editButtons(type, f.num, at, CHANGESET)}${UI.tagsTable(f.tags)}</div>`;
 
-  function openLight(id) {
+  function openLight(id, centre) { // centre: la luce cliccata, su un palo che ne ha più di una
     const f = shown.get(id);
     if (!f) return;
     const t = f.tags, l = f.light, at = f.geometry.coordinates;
     const ref = first(t, "lamp_ref", "ref");
-    UI.openDetails(at).setHTML(`<div class="popup">
+    UI.openDetails(centre).setHTML(`<div class="popup">
       <h3>${esc(l.source === "aviation" && NAV[l.nav] ? NAV[l.nav] : SOURCE[l.source] || "Sorgente luminosa")}${ref ? ` ${esc(ref)}` : ""}</h3>
       ${table([["Operatore", first(t, "lamp_operator", "operator") || "Non indicato"], ["Tipo di lampada", word(METHOD, l.method)], ["Colore", l.colour],
         ["Supporto", word(MOUNT, l.mount)], ["Altezza", metres(t.height)], ["Altezza della luce", metres(t["light:height"])], ["Larghezza", metres(t.width)],
