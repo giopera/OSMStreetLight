@@ -33,11 +33,8 @@ var g_cacheCap = 15000;
 var g_latestCall = { bbox: "", keys: new Set() };
 // request counter to identify latest initiated request and avoid race conditions
 var g_requestCounter = 0;
-// current pending AJAX request (so we can abort it when starting a new one)
-var g_currentAjax = null;
-// Safety limit to avoid parsing extremely large responses that can freeze the browser
-var MAX_PARSE_ELEMENTS = 20000;
-
+// pending AJAX requests (so we can abort them when starting new ones)
+var g_currentAjax = [];
 // Diagnostic logger to locate blocking stages. Enable temporarily while debugging.
 var g_diagEnabled = true;
 var g_diag = [];
@@ -251,10 +248,10 @@ function loadXML(lat1,lon1,lat2,lon2, action) { //action: 0: map moved, 1: high 
 	}
 	// load data if map moved or layer added
 	if (hasHighZoomLayer && (action == 0 || action == 1)) {
-		loadData('[bbox:' + lat2 + ',' + lon1 + ',' + lat1 + ',' + lon2 +  '];', lat1, lon1, lat2, lon2);
+		loadData(lat1, lon1, lat2, lon2);
 	}
 	if (hasLowZoomLayer && (action == 0 || action == 2 || action == 4)) {
-		loadDataLowZoom('[bbox:' + lat2 + ',' + lon1 + ',' + lat1 + ',' + lon2 + '];');
+		loadDataLowZoom(lat1, lon1, lat2, lon2);
 	}
 	
 	//remove data:
@@ -328,7 +325,7 @@ function loadLowZoomDataOnce() {
 	let lat1 = lefttop.lat, lon1 = lefttop.lng, lat2 = rightbottom.lat, lon2 = rightbottom.lng;
 	
 	map.addLayer(StreetLightsLowZoomLayer);
-	loadDataLowZoom('[bbox:' + lat2 + ',' + lon1 + ',' + lat1 + ',' + lon2 + '];');
+	loadDataLowZoom(lat1, lon1, lat2, lon2);
 	
 	$( "#zoomwarning_cont" ).fadeOut(500);
 	const opHasData2 = (typeof getLayerOpacity === 'function') ? getLayerOpacity(current_layer, true) : g_opacityHasData;
@@ -342,12 +339,61 @@ function clearLowZoomData() {
 	map.removeLayer(StreetLightsLowZoomLayer)
 }
 
-function loadData(bbox, north, west, south, east) {
+// Query string of a request to the API: bounding box, plus the given parameters
+function apiURL(path, north, west, south, east, params) {
+	const bbox = [west, south, east, north].map(c => c.toFixed(6)).join(',');
+	return API_URL + path + '?' + $.param($.extend({ bbox: bbox }, params));
+}
+
+// Abort the previous requests still running to avoid piling up work
+function abortRequests() {
+	const running = g_currentAjax;
+	g_currentAjax = [];
+	running.forEach(function(xhr) { xhr.abort(); });
+}
+
+function showLoading() {
 	$( "#loading_text" ).text("")
 	$( "#loading" ).attr("class", "");
 	$( "#loading_icon" ).attr("class", "loading_spinner")
 	$( "#loading_cont" ).fadeIn(100)
 	loadingcounter++;
+}
+
+function showLoaded() {
+	if (loadingcounter==1) {
+		$( "#loading_text" ).html("")
+		$( "#loading" ).attr("class", "success");
+		$( "#loading_icon" ).attr("class", "loading_success")
+	}
+	loadingcounter = Math.max(0, loadingcounter - 1);
+}
+
+function showLoadError(textStatus) {
+	loadingcounter = Math.max(0, loadingcounter - 1);
+	// if aborted intentionally, don't spam UI
+	if (textStatus === 'abort') return;
+	let textStatus_value = "Error while loading data"; // fallback in case i18next is not initalized yet.
+	if (i18next.isInitialized) {
+		const known = ["timeout", "error", "parsererror"].includes(textStatus);
+		textStatus_value = i18next.t("ajaxerror_" + (known ? textStatus.replace("parsererror", "parseerror") : "unknown"));
+	}
+	$( "#loading" ).attr("class", "error");
+	$( "#loading_icon" ).attr("class", "loading_error")
+	$( "#loading_text" ).html("&nbsp;" + textStatus_value)
+}
+
+// Mark a request as the latest initiated one and return its id
+function startRequest(bbox) {
+	g_requestCounter++;
+	g_latestCall.requestId = g_requestCounter;
+	g_latestCall.bbox = bbox;
+	g_latestCall.keys = new Set();
+	return g_requestCounter;
+}
+
+function loadData(north, west, south, east) {
+	showLoading();
 
 	if(new Date(newer.getCurrentDate()) >= new Date(older.getCurrentDate())){
 		let tmp = older.getCurrentDate();
@@ -355,327 +401,81 @@ function loadData(bbox, north, west, south, east) {
 		newer.setDate(tmp);
 	}
 
-	//CrossoverAPI XML request
-	// Street Light query
-	XMLRequestText = "[timeout: " + TIMEOUT + "]" + bbox + '(';
-	
-	XMLRequestText += '(node["highway"="street_lamp"]';
-	if(newer.getCurrentDate() != "T00:00:00"){
-		XMLRequestText += '(newer:"' + newer.getCurrentDate() +'")';
+	const lightParams = {}, streetParams = {};
+	if (newer.getCurrentDate() != "T00:00:00") {
+		lightParams.newer = streetParams.newer = newer.getCurrentDate();
 	}
-	XMLRequestText += ';';
-	if(older.getCurrentDate() != "T00:00:00"){
-		XMLRequestText += ' - node["highway"="street_lamp"](newer:"' + older.getCurrentDate() +'");';
+	if (older.getCurrentDate() != "T00:00:00") {
+		lightParams.older = older.getCurrentDate();
 	}
-	XMLRequestText += '); ';
-
-	XMLRequestText += '(node["light_source"]';
-	if(newer.getCurrentDate() != "T00:00:00"){
-		XMLRequestText += '(newer:"' + newer.getCurrentDate() +'")';
-	}
-	XMLRequestText += ';';
-	if(older.getCurrentDate() != "T00:00:00"){
-		XMLRequestText += ' - node["light_source"](newer:"' + older.getCurrentDate() +'");';
-	}
-	XMLRequestText += '); ';
-
-	XMLRequestText += '(node["tower:type"="lighting"]';
-	if(newer.getCurrentDate() != "T00:00:00"){
-		XMLRequestText += '(newer:"' + newer.getCurrentDate() +'")';
-	}
-	XMLRequestText += ';';
-	if(older.getCurrentDate() != "T00:00:00"){
-		XMLRequestText += ' - node["tower:type"="lighting"](newer:"' + older.getCurrentDate() +'");';
-	}
-	XMLRequestText += '); ';
-
-	XMLRequestText += '(node["aeroway"="navigationaid"]';
-	if(newer.getCurrentDate() != "T00:00:00"){
-		XMLRequestText += '(newer:"' + newer.getCurrentDate() +'")';
-	}
-	XMLRequestText += ';';
-	if(older.getCurrentDate() != "T00:00:00"){
-		XMLRequestText += ' - node["aeroway"="navigationaid"](newer:"' + older.getCurrentDate() +'");';
-	}
-	XMLRequestText += '); ';
-
-	today = new Date();
-	if (today.getMonth() == 11) { // show christmas trees only in December
-
-		XMLRequestText += '(node["xmas:feature"="tree"]';
-		if(newer.getCurrentDate() != "T00:00:00"){
-			XMLRequestText += '(newer:"' + newer.getCurrentDate() +'")';
-		}
-		XMLRequestText += ';';
-		if(older.getCurrentDate() != "T00:00:00"){
-			XMLRequestText += ' - node["xmas:feature"="tree"](newer:"' + older.getCurrentDate() +'");';
-		}
-		XMLRequestText += '); ';
+	if (new Date().getMonth() == 11) { // show christmas trees only in December
+		lightParams.xmas = 1;
 	}
 
-	if (map.hasLayer(LitStreetsLayer) || map.hasLayer(UnLitStreetsLayer)) {
-		XMLRequestText += '(way["highway"]["lit"]';
-		if(newer.getCurrentDate() != "T00:00:00"){
-			XMLRequestText += '(newer:"' + newer.getCurrentDate() +'")';
-		}
-		XMLRequestText += '; >;); ';
+	const urls = [apiURL('/v1/lights', north, west, south, east, lightParams)];
+	const lit = map.hasLayer(LitStreetsLayer), unlit = map.hasLayer(UnLitStreetsLayer);
+	if (lit || unlit) {
+		if (!unlit) streetParams.lit = "yes";
+		if (!lit) streetParams.lit = "no";
+		urls.push(apiURL('/v1/streets', north, west, south, east, streetParams));
 	}
 
-	XMLRequestText += '); out qt; '
-	//console.log ( XMLRequestText );
-
-	//URL Codieren
-	XMLRequestText = encodeURIComponent(XMLRequestText);
-
-	if (location.protocol == 'https:') {
-		RequestProtocol = "https://";
-	} else {
-		RequestProtocol = "http://";
-	}
-
-	RequestURL = RequestProtocol + "overpass-api.de/api/interpreter?data=" + XMLRequestText;
-    
 	// mark this request as the latest initiated request and clear keys for it
-	g_requestCounter++;
-	const thisRequestId = g_requestCounter;
-	g_latestCall.requestId = thisRequestId;
-	g_latestCall.bbox = XMLRequestText;
-	g_latestCall.keys = new Set();
-
-	// diagnostic: request started
+	const thisRequestId = startRequest(urls[0]);
 	diag('loadData-start', { requestId: thisRequestId, zoom: map.getZoom() });
 
 	// show cached items for this bbox immediately (and protect their keys)
-	if (typeof north !== 'undefined') {
-		diag('loadData-before-showCached', { requestId: thisRequestId });
-		try { showCachedForBBox(north, west, south, east); } catch(e) {}
-		diag('loadData-after-showCached', { requestId: thisRequestId });
-	}
-	// Abort any previous request still running to avoid piling up work
-	try {
-		if (g_currentAjax && g_currentAjax.readyState !== 4) {
-			g_currentAjax.abort();
+	try { showCachedForBBox(north, west, south, east); } catch(e) {}
+	diag('loadData-after-showCached', { requestId: thisRequestId });
+
+	abortRequests();
+	const requests = urls.map(url => $.ajax({ url: url, dataType: 'json', timeout: 10000 })); // timeout after 10s
+	g_currentAjax = requests;
+	$.when.apply($, requests).then(function() {
+		// with one request the arguments are its own, with more there is one array for each
+		const answers = requests.length == 1 ? [arguments[0]] : Array.from(arguments).map(a => a[0]);
+		const features = [].concat(...answers.map(a => a.features));
+		if (answers.some(a => a.truncated)) {
+			console.warn('Too many objects in this area, showing only some of them');
 		}
-	} catch(e) {}
-	//AJAX REQUEST (store handle so we can abort if needed)
-	g_currentAjax = $.ajax({
-		url: RequestURL,
-		type: 'GET',
-		crossDomain: true,
-		success: function(data, textStatus, jqXHR) {
-			// clear current handle
-			g_currentAjax = null;
-			// basic validation: ensure we received an OSM XML doc or at least something containing <osm
-			let isXmlDoc = false;
-			let ajax_nodeCount = 0, ajax_wayCount = 0;
-			try {
-				isXmlDoc = (typeof data === 'object' && data !== null && data.documentElement && (data.documentElement.nodeName === 'osm' || data.documentElement.nodeName.toLowerCase && data.documentElement.nodeName.toLowerCase() === 'osm'));
-			} catch(e) { isXmlDoc = false; }
-			if (!isXmlDoc) {
-				// sometimes servers return HTML error pages (or plain text). bail out safely.
-				if (typeof data === 'string' && data.indexOf('<osm') === -1) {
-					console.error('Overpass response not valid OSM XML - skipping parse');
-					if (loadingcounter==1) {
-						$( "#loading_text" ).html("")
-						$( "#loading" ).attr("class", "error");
-						$( "#loading_icon" ).attr("class", "loading_error")
-					}
-					loadingcounter = Math.max(0, loadingcounter - 1);
-					return;
-				}
-			}
-			// If we have XML, protect against extremely large responses
-			if (isXmlDoc) {
-				try {
-					ajax_nodeCount = (data.getElementsByTagName('node') && data.getElementsByTagName('node').length) || 0;
-					ajax_wayCount = (data.getElementsByTagName('way') && data.getElementsByTagName('way').length) || 0;
-					const total = ajax_nodeCount + ajax_wayCount;
-					if (total > MAX_PARSE_ELEMENTS) {
-						console.error('Overpass response too large (elements=' + total + '), skipping parse to avoid freeze');
-						if (loadingcounter==1) {
-							$( "#loading_text" ).html("")
-							$( "#loading" ).attr("class", "error");
-							$( "#loading_icon" ).attr("class", "loading_error")
-						}
-						loadingcounter = Math.max(0, loadingcounter - 1);
-						return;
-					}
-				} catch(e) {}
-			}
-			// diagnostic: AJAX success with element counts
-			diag('ajax-success', { isXmlDoc: !!isXmlDoc, nodes: ajax_nodeCount, ways: ajax_wayCount });
-			// only treat this response as "latest" if its id matches the most recently initiated request
-			const isLatest = (thisRequestId === g_latestCall.requestId);
-			if (loadingcounter==1) {
-				$( "#loading_text" ).html("")
-				$( "#loading" ).attr("class", "success");
-				$( "#loading_icon" ).attr("class", "loading_success")
-			}
-			loadingcounter = Math.max(0, loadingcounter - 1);
-			parseOSM(data, isLatest);
-		},
-		error: function(jqXHR, textStatus, errorThrown){
-			// clear current handle
-			g_currentAjax = null;
-			// if aborted intentionally, don't spam UI
-			if (textStatus === 'abort') {
-				loadingcounter = Math.max(0, loadingcounter - 1);
-				return;
-			}
-			
-			if( i18next.isInitialized) {
-				if (textStatus == "timeout" || textStatus == "error" || textStatus == "parseerror") {
-					textStatus_value = i18next.t("ajaxerror_" + textStatus);
-				} else {
-					textStatus_value = i18next.t("ajaxerror_unknown");
-				}
-			} else { // fallback in case i18next is not initalized yet.
-				textStatus_value = "Error while loading data";
-			}
-			
-			$( "#loading" ).attr("class", "error");
-			$( "#loading_icon" ).attr("class", "loading_error")
-			$( "#loading_text" ).html("&nbsp;" + textStatus_value)
-			loadingcounter = Math.max(0, loadingcounter - 1);
-		},
-		timeout: 10000 // timeout after 10s
+		diag('ajax-success', { features: features.length });
+		showLoaded();
+		// only treat this response as "latest" if its id matches the most recently initiated request
+		parseOSM(features, thisRequestId === g_latestCall.requestId);
+	}, function(jqXHR, textStatus) {
+		requests.forEach(function(xhr) { xhr.abort(); }); // the other one is of no use
+		showLoadError(textStatus);
 	});
 }
-function loadDataLowZoom(bbox)
+
+function loadDataLowZoom(north, west, south, east)
 {
-	$( "#loading_text" ).text("")
-	$( "#loading" ).attr("class", "");
-	$( "#loading_icon" ).attr("class", "loading_spinner")
-	$( "#loading_cont" ).fadeIn(100)
-	loadingcounter++;
-
-	//CrossoverAPI XML request
-	if (location.protocol == 'https:') {
-		RequestProtocol = "https://";
-	}
-	else {
-		RequestProtocol = "http://";
-	}
-	let newer = "";
-
-	if(L.contr)
-
-	XMLRequestTextLowZoom = "[timeout: " + TIMEOUT + "]" + bbox + '( node["highway"="street_lamp"]; node["light_source"];); out skel;'
-	RequestURLlowZoom = RequestProtocol + "overpass-api.de/api/interpreter?data=" + XMLRequestTextLowZoom;
-    
+	showLoading();
+	// The lamps come grouped by screen pixel. The overview loaded once stays while
+	// zooming in, up to the zoom where the layer reloads by itself: ask for that detail.
+	const zoom = Math.max(map.getZoom(), MIN_ZOOM_LOW_ZOOM - 1);
+	const url = apiURL('/v1/density', north, west, south, east, { zoom: zoom });
 	// mark this low-zoom request as latest and clear keys
-	g_requestCounter++;
-	const thisLowRequestId = g_requestCounter;
-	g_latestCall.requestId = thisLowRequestId;
-	g_latestCall.bbox = XMLRequestTextLowZoom;
-	g_latestCall.keys = new Set();
-	// Abort any previous request still running to avoid piling up work
-	try {
-		if (g_currentAjax && g_currentAjax.readyState !== 4) {
-			g_currentAjax.abort();
-		}
-	} catch(e) {}
-	//AJAX REQUEST (store handle so we can abort if needed)
-	g_currentAjax = $.ajax({
-		url: RequestURLlowZoom,
-		type: 'GET',
-		crossDomain: true,
-		success: function(data, textStatus, jqXHR){
-			g_currentAjax = null;
-			// validate response similarly to high-zoom
-			let isXmlDoc = false;
-			try { isXmlDoc = (typeof data === 'object' && data !== null && data.documentElement && (data.documentElement.nodeName === 'osm' || (data.documentElement.nodeName.toLowerCase && data.documentElement.nodeName.toLowerCase() === 'osm'))); } catch(e) { isXmlDoc = false; }
-			if (!isXmlDoc) {
-				if (typeof data === 'string' && data.indexOf('<osm') === -1) {
-					console.error('Overpass low-zoom response not valid OSM XML - skipping parse');
-					if (loadingcounter==1) {
-						$( "#loading_text" ).html("")
-						$( "#loading" ).attr("class", "error");
-						$( "#loading_icon" ).attr("class", "loading_error")
-					}
-					loadingcounter = Math.max(0, loadingcounter - 1);
-					return;
-				}
-			}
-			// element size guard
-			if (isXmlDoc) {
-				try {
-					const nodeCount = (data.getElementsByTagName('node') && data.getElementsByTagName('node').length) || 0;
-					if (nodeCount > MAX_PARSE_ELEMENTS) {
-						console.error('Overpass low-zoom response too large (nodes=' + nodeCount + '), skipping parse');
-						if (loadingcounter==1) {
-							$( "#loading_text" ).html("")
-							$( "#loading" ).attr("class", "error");
-							$( "#loading_icon" ).attr("class", "loading_error")
-						}
-						loadingcounter = Math.max(0, loadingcounter - 1);
-						return;
-					}
-				} catch(e) {}
-			}
-			const isLatest = (thisLowRequestId === g_latestCall.requestId);
-			if (loadingcounter==1) {
-				$( "#loading_text" ).html("")
-				$( "#loading" ).attr("class", "success");
-				$( "#loading_icon" ).attr("class", "loading_success")
-			}
-			loadingcounter = Math.max(0, loadingcounter - 1);
-			parseOSMlowZoom(data, isLatest);
-		},
-		error: function(jqXHR, textStatus, errorThrown) {
-			g_currentAjax = null;
-			if (textStatus === 'abort') { loadingcounter = Math.max(0, loadingcounter - 1); return; }
-			if (i18next.isInitialized) {
-				if (textStatus == "timeout" || textStatus == "error" || textStatus == "parseerror") {
-					textStatus_value = i18next.t("ajaxerror_" + textStatus);
-				} else {
-					textStatus_value = i18next.t("ajaxerror_unknown");
-				}
-			} else {
-				textStatus_value = "Error while loading data";
-			}
-			$( "#loading" ).attr("class", "error");
-			$( "#loading_icon" ).attr("class", "loading_error")
-			$( "#loading_text" ).html("&nbsp;" + textStatus_value)
-			loadingcounter = Math.max(0, loadingcounter - 1);
-		},
-		timeout: 10000 // timeout after 10s
+	const thisLowRequestId = startRequest(url);
+	abortRequests();
+	const request = $.ajax({ url: url, dataType: 'json', timeout: 10000 }); // timeout after 10s
+	g_currentAjax = [request];
+	request.then(function(data) {
+		showLoaded();
+		parseOSMlowZoom(data.cells, thisLowRequestId === g_latestCall.requestId);
+	}, function(jqXHR, textStatus) {
+		showLoadError(textStatus);
 	});
 }
 
+// data: features from the API (GeoJSON), or false to remove everything
 function parseOSM(data, isLatest)
 {
-	//console.log(data);
 	let MarkerArray = new Array();
-	let CoordObj = new Object();
 	StreetLightsLayer.clearLayers();
 	AviationLayer.clearLayers();
 	LitStreetsLayer.clearLayers();
 	UnLitStreetsLayer.clearLayers();
-
-	// Defensive guard: if data is present but not an OSM XML document, skip heavy parsing
-	if (data && typeof data === 'object' && data.documentElement && data.documentElement.nodeName && data.documentElement.nodeName.toLowerCase() !== 'osm') {
-		console.error('parseOSM: invalid XML document, skipping parse');
-		if (isLatest) {
-			g_latestCall.keys = new Set();
-		}
-		return;
-	}
-	// If XML, guard against extremely large responses
-	let parse_nodes = 0, parse_ways = 0;
-	if (data && typeof data === 'object' && data.getElementsByTagName) {
-		try {
-			parse_nodes = (data.getElementsByTagName('node') && data.getElementsByTagName('node').length) || 0;
-			parse_ways = (data.getElementsByTagName('way') && data.getElementsByTagName('way').length) || 0;
-			if ((parse_nodes + parse_ways) > MAX_PARSE_ELEMENTS) {
-				console.error('parseOSM: response too large (elements=' + (parse_nodes + parse_ways) + '), skipping parse');
-				if (isLatest) g_latestCall.keys = new Set();
-				return;
-			}
-		} catch(e) {}
-	}
-	// diagnostic: parse starting
-	diag('parseOSM-start', { nodes: parse_nodes, ways: parse_ways });
 
 	if (data === false) {
 		// when asked to remove data we also clear latestCall keys
@@ -684,35 +484,28 @@ function parseOSM(data, isLatest)
 		}
 		return;
 	}
+	// diagnostic: parse starting
+	diag('parseOSM-start', { features: data.length });
 
-	$(data).find('node,way').each(function() {
-		let EleID = $(this).attr("id");
+	data.forEach(function(feature) {
+		let EleID = String(feature.properties.id);
+		let EleType = feature.properties.type;
 		let EleCoordArray = new Array();
-		let EleType = "";
-		let EleLat, EleLon, EleObj;
+		let EleLat, EleLon;
 
-		if ($(this).attr("lat")) { // Node
-			EleType = "node"
-			EleLat = $(this).attr("lat");
-			EleLon = $(this).attr("lon");
-			EleObj = new Object();
-			EleObj["lat"] = EleLat;
-			EleObj["lon"] = EleLon;
-			CoordObj[EleID] = EleObj;
-		} else { // Way
-			EleType = "way";
-			$(this).find('nd').each(function() {
-				let NdRefID = $(this).attr("ref");
-				EleCoordArray.push([CoordObj[NdRefID]["lat"], CoordObj[NdRefID]["lon"]]);
-			});
+		if (EleType == "node") {
+			[EleLon, EleLat] = feature.geometry.coordinates;
+		} else { // Way: a line, or a polygon with one ring when closed
+			const coords = feature.geometry.type == "Polygon" ? feature.geometry.coordinates[0] : feature.geometry.coordinates;
+			EleCoordArray = coords.map(c => [c[1], c[0]]);
 		}
 
 		let EleText = "";
 		let tagHighway, tagAeroway, tagOperator, tagRef, tagStartDate, tagManufacturer, tagModel, tagHeight, tagWidth, tagLightColour, tagLightCount, tagLightDirection, tagLightFlash, tagLightHeight, tagLightLit, tagLightShape, tagLightMethod, tagLampMount, tagLightSource, tagNavigationaid, tagLit, tagArea;
 
-		$(this).find('tag').each(function(){
-			let EleKey = $(this).attr("k");
-			let EleValue = $(this).attr("v");
+		Object.entries(feature.properties.tags).forEach(function([EleKey, EleValue]) {
+			// the values end up in the HTML of popups and icons
+			EleValue = EleValue.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 			if ( EleKey == "highway") {
 				tagHighway = EleValue;
 			} else if (EleKey == "aeroway") {
@@ -1136,7 +929,7 @@ function parseOSM(data, isLatest)
 
 	// fadeout loading icon and reset loading counter
 	// diagnostic: parse finished
-	diag('parseOSM-end', { nodes: parse_nodes, ways: parse_ways });
+	diag('parseOSM-end', { features: data.length });
 	if (loadingcounter<=0) {
 		loadingcounter = 0;
 		$( "#loading_cont" ).delay(500).fadeOut(100);
@@ -1144,17 +937,11 @@ function parseOSM(data, isLatest)
 }
 
 
+// data: [lon, lat, number of lamps] for each screen pixel with lamps, or false to remove everything
 function parseOSMlowZoom(data, isLatest)
 {
 	StreetLightsLowZoomLayer.setData({max: 8, data:[]});
-	//console.log(data);
-	let MarkerArray = new Array();
-	let CoordObj = new Object();
-	
-	let iconClass = "light_13";
-	let iconSize = 8;
-	let LightsData = []
-	
+
 	if (data === false) {
 		// clear low zoom cache reference if requested
 		if (isLatest) {
@@ -1162,74 +949,11 @@ function parseOSMlowZoom(data, isLatest)
 		}
 		return;
 	}
+	diag('parseOSMlowZoom-start', { cells: data.length });
+	// Every cell counts 1: the heatmap scales the colours to the highest count,
+	// a pixel with many lamps would make the single lamps invisible.
+	let LightsData = data.map(c => ({"lat" : c[1], "lng" : c[0], "count" : 1}));
 
-	// Defensive guard: skip if response is not XML or excessively large
-	if (data && typeof data === 'object' && data.documentElement && data.documentElement.nodeName && data.documentElement.nodeName.toLowerCase() !== 'osm') {
-		console.error('parseOSMlowZoom: invalid XML document, skipping parse');
-		if (isLatest) g_latestCall.keys = new Set();
-		return;
-	}
-	if (data && typeof data === 'object' && data.getElementsByTagName) {
-		try {
-			const nodeCount = (data.getElementsByTagName('node') && data.getElementsByTagName('node').length) || 0;
-			if (nodeCount > MAX_PARSE_ELEMENTS) {
-				console.error('parseOSMlowZoom: response too large (nodes=' + nodeCount + '), skipping parse');
-				if (isLatest) g_latestCall.keys = new Set();
-				return;
-			}
-		} catch(e) {}
-	}
-	// diagnostic for low-zoom parse
-	let low_nodes = 0;
-	try { if (data && data.getElementsByTagName) low_nodes = (data.getElementsByTagName('node') && data.getElementsByTagName('node').length) || 0; } catch(e) {}
-	diag('parseOSMlowZoom-start', { nodes: low_nodes });
-	$(data).find('node').each(function(){
-		let EleID = $(this).attr("id");
-		let EleCoordArray = new Array();
-		let EleLat, EleLon, EleType;
-		let EleObj = new Object();
-
-		//Node
-		if ($(this).attr("lat"))
-		{
-			EleLat = $(this).attr("lat");
-			EleLon = $(this).attr("lon");
-			EleType = "node";
-			EleObj["lat"] = EleLat;
-			EleObj["lon"] = EleLon;
-			CoordObj[EleID] = EleObj;
-			let markerLocation = new L.LatLng(EleLat,EleLon);
-			let markerIcon = L.divIcon({
-				className: iconClass,
-				html: '<div style="background-image: url(\'./img/electric_white.svg\');background-repeat: no-repeat;"> </div>',
-				iconSize: [iconSize, iconSize],
-				iconAnchor:   [0, 0],
-				});
-			let marker = new L.Marker(markerLocation,{icon : markerIcon});
-			// we don't add marker to layer for low zoom here (heatmap uses the LightsData)
-			
-				// Cache the low-zoom element to avoid duplicate memory entries
-				let cacheKey = "node:" + EleID;
-				let cacheValue = { type: "node", lat: EleLat, lon: EleLon, count: 1, markers: [], placeholder: true };
-				// Do not overwrite an existing full (high-zoom) cache entry with a lightweight placeholder
-				if (g_cache.has(cacheKey)) {
-					const existing = g_cache.get(cacheKey);
-					if (!(existing && existing.markers && existing.markers.length)) {
-						cacheAdd(cacheKey, cacheValue, !!isLatest);
-					} else {
-						if (isLatest) {
-							if (!g_latestCall.keys) g_latestCall.keys = new Set();
-							g_latestCall.keys.add(cacheKey);
-						}
-					}
-				} else {
-					cacheAdd(cacheKey, cacheValue, !!isLatest);
-				}
-		}
-		LightsData.push({"lat" : EleLat, "lng" : EleLon, "count" : 1, "id": EleID});
-	});
-
-	//console.log(LightsData)
 	let lowZoomData = {
     max: 8,
     data: LightsData

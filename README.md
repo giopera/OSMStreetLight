@@ -56,11 +56,66 @@ Feel free to propose more key or values by a Pull Request.
 
 ## Einstellungen / Settings
 
-Die folgenden Einstellungen können in `settings.json` geändert werden:
+Die folgenden Einstellungen können in `js/settings.js` geändert werden:
 
-The following settings can be changed in `settings.json`:
+The following settings can be changed in `js/settings.js`:
 
-* `show_geolocate_button` = `true`|`false` Disable the geolocate button (e.g. if only http is available as most modern browsers will deny geolocation without https)
+* `API_URL` Address of the API (see below). On localhost, `?api=http://localhost:8083` in the page address selects another one.
+* `SHOW_GEOLOCATE_BUTTON` = `true`|`false` Disable the geolocate button (e.g. if only http is available as most modern browsers will deny geolocation without https)
+
+## API (`backend/`)
+
+This fork does not use Overpass. The map reads from its own API, which covers **Italy** and follows
+OpenStreetMap within minutes. It works like [CSCS](https://github.com/giopera/pun-viewer) and
+[FSCS](https://github.com/giopera/fuel-viewer):
+
+```
+ osm-updater stack (github.com/giopera/osm-updater)
+   OSM Italy extract + minutely diffs ─► PostGIS ─► view osm_feeds.lights
+                                                          │
+ this repository                                          ▼
+   backend/ (Go): registers the feed, reads the view ─► API ─► the map
+```
+
+There is nothing to compare or compute, so it is a single container that keeps no data of its own.
+
+| Endpoint | |
+| --- | --- |
+| `GET /v1/lights?bbox=minLon,minLat,maxLon,maxLat` | Lamps, floodlights and aviation lights (GeoJSON). `newer`, `older`: by date of the last edit; `xmas=1`: Christmas trees too. |
+| `GET /v1/streets?bbox=...` | Streets with a `lit` tag (GeoJSON). `lit=yes` or `lit=no`, `newer`, `older`. |
+| `GET /v1/density?bbox=...&zoom=11` | Lamps grouped by screen pixel, `[lon, lat, count]`, for the low zoom overview. |
+| `GET /v1/status` | State of the feed and time of the OSM data. |
+| `GET /docs` | OpenAPI page. |
+
+### Running (Docker)
+
+It needs a running [osm-updater](https://github.com/giopera/osm-updater) on the same host.
+
+```sh
+# 1. In the osm-updater directory: a database login for this API
+docker compose exec updater osm-updater add-client lights
+#    prints postgresql://lights:<password>@postgis:5432/geo
+
+# 2. Here
+cp .env.example .env        # set LIGHTS_DATABASE_URL (step 1) and UPDATER_TOKEN (the updater's CONTROL_TOKEN)
+docker compose up -d        # pulls ghcr.io/giopera/osmstreetlight (or: docker compose up -d --build)
+curl -s localhost:8083/v1/status
+```
+
+Point the reverse proxy for `api-lights.giope.re` at `127.0.0.1:8083`. At the first start the updater
+imports the feed (about 268,000 lights and 656,000 ways); until then the API answers 503 and
+`/v1/status` shows `"status": "backfill"`.
+
+To update: `git pull && docker compose pull && docker compose up -d`.
+
+### Development
+
+```sh
+cd backend
+TEST_DATABASE_URL=postgresql://... go test ./...   # an empty PostGIS database; without it only the unit tests run
+DATABASE_URL=... UPDATER_URL=... UPDATER_TOKEN=... LISTEN_ADDR=:8083 go run ./cmd/lights serve
+python3 -m http.server 5173                        # in the repository root, then open http://localhost:5173/?api=http://localhost:8083
+```
 
 ## License
 
