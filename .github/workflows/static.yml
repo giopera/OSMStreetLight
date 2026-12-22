@@ -33,6 +33,12 @@ jobs:
         uses: actions/checkout@v4
       - name: Setup Pages
         uses: actions/configure-pages@v5
+      # Cache busting: browsers fetch the new JS/CSS right after each deploy.
+      - name: Version asset URLs
+        run: |
+          v="${GITHUB_SHA::8}"
+          sed -i -E "s#\"((ui|app|config|style)\.(js|css))\"#\"\1?v=$v\"#" index.html
+          grep -n "?v=" index.html
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
