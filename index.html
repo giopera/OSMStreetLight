@@ -1,250 +1,36 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Lampioni · Lampioni e strade illuminate su OpenStreetMap</title>
+  <meta name="description" content="I lampioni, i fari, le luci di aviazione e le strade illuminate italiane presenti su OpenStreetMap.">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-site="lights">
+  <main id="map"></main>
 
-<html>
-	<head>
-		<title>Street Lamps in OSM</title>
-		<meta http-equiv="content-type" content="text/html; charset=utf-8">
-		<meta name="viewport" content="initial-scale=1.0, user-scalable=no" />
-		<meta name="description" content="This map shows street lamps and their settings in the data of OpenStreetMap. It shows e.g. operators, reference numbers and details about the used lights.">
+  <!-- ui.js aggiunge testata, elenco dei siti, ricerca, stato dei dati e dettagli. -->
+  <aside id="panel" class="panel">
+    <div id="panel-body" class="panel-body">
+      <section id="legend" aria-label="Legenda e filtri"></section>
+      <section aria-label="Mappa di base">
+        <div class="lg-title">Luminosità della mappa</div>
+        <label class="slider"><input id="brightness" type="range" min="10" max="100" step="5" aria-label="Luminosità della mappa di base"></label>
+      </section>
+      <div id="about">
+        <p>I lampioni e le altre luci presenti su OpenStreetMap, con colore, direzione e altezza presi dai tag, e le strade con il tag <code>lit</code>.</p>
+        <p><a href="about.html">Tag riconosciuti e licenza</a> · <a href="https://github.com/giopera/OSMStreetLight">Codice sorgente</a></p>
+        <p>Dati: © <a href="https://www.openstreetmap.org/copyright">contributori di OpenStreetMap</a> (ODbL). Basato su <a href="https://github.com/sb12/OSMStreetLight">OSMStreetLight</a> di sb12 (licenza MIT).</p>
+      </div>
+    </div>
+  </aside>
 
-		<link rel="stylesheet" href="leaflet/leaflet.css" />
-		<link rel="stylesheet" href="leaflet/plugins/Control.Opacity/Control.Opacity.css" />
-		<link rel="stylesheet" href="leaflet/plugins/leaflet-locatecontrol/L.Control.Locate.min.css" />
-		<link rel="stylesheet" href="leaflet/plugins/leaflet-control-geocoder/Control.Geocoder.css" />
-		<link rel="stylesheet" href="jquery/jquery-ui.min.css" />
-		<link rel="stylesheet" href="style.css" />
-
-		<!-- Load settings -->
-		<script src="js/settings.js" type="text/javascript"></script>
-		<!-- Load jquery -->
-		<script src="jquery/jquery-1.12.4.min.js"></script>
-		<script src="jquery/jquery-ui.min.js"></script>
-
-		<!-- Load i18next -->
-		<script src="i18next/i18next.min.js"></script>
-		<script src="i18next/i18nextHttpBackend.min.js"></script>
-		<script src="i18next/i18nextBrowserLanguageDetector.min.js"></script>
-		<script src="js/i18nextInit.js"></script>
-
-		<!-- Load leaflet -->
-		<script src="leaflet/leaflet.js"></script>
-		<script src="leaflet/plugins/leaflet-geolocation/leaflet-geolocation.js"></script>
-		<script src="leaflet/plugins/leaflet-locatecontrol/L.Control.Locate.min.js"></script>
-		<script src="leaflet/plugins/leaflet-hash/leaflet-hash.js"></script>
-		<script src="leaflet/plugins/Control.Opacity/Control.Opacity.js"></script>
-		<script src="leaflet/plugins/LanguageSelector/LanguageSelector.js"></script>
-		<script src="leaflet/plugins/leaflet-control-geocoder/Control.Geocoder.js"></script>	
-		<script src="leaflet/plugins/heatmap.js/build/heatmap.js"></script>
-		<script src="leaflet/plugins/heatmap.js/plugins/leaflet-heatmap/leaflet-heatmap.js"></script>
-
-		<!-- Wrapper that adapts LayerGroup usage to the new leaflet-marker-canvas plugin if present -->
-		<script src="js/markers_canvas_wrapper.js"></script>
-		<script src="js/parse_scripts.js" type="text/javascript"></script>
-
-	</head>
-
-	<body style="margin:0px">
-		<div id="map" style="height: 100%"></div>
-		<script>
-			MarkerArray = new Array();
-			let g_showStreetLightsLowZoomOnce = false
-			let g_showData = false;
-			
-			var HeatMap_cfg = {
-			  "maxZoom" : 19,
-			  "minZoom" : MIN_ZOOM_LOW_ZOOM,
-			  // radius should be small ONLY if scaleRadius is true (or small radius is intended)
-			  "radius": 1	,
-			  "maxOpacity": .5, 
-			  "minOpacity": .01, 
-			  // scales the radius based on map zoom
-			  "scaleRadius": false, 
-			  "blur": 0.99,
-			  // if set to false the heatmap uses the global maximum for colorization
-			  // if activated: uses the data maximum within the current map boundaries 
-			  //   (there will always be a red spot with useLocalExtremas true)
-			  "useLocalExtrema": true,
-			  // which field name in your data represents the latitude - default "lat"
-			  latField: 'lat',
-			  // which field name in your data represents the longitude - default "lng"
-			  lngField: 'lng',
-			  // which field name in your data represents the data value - default "value"
-			  valueField: 'count',
-			    gradient: {
-		    // enter n keys between 0 and 1 here
-		    // for gradient color customization
-			//	'.1': 'black',
-				'.9': 'white'
-			  }
-			};
-			
-			var StreetLightsLowZoomLayer = new HeatmapOverlay(HeatMap_cfg);
-			var StreetLightsLayer = new L.CanvasMarkerLayer({
-				maxZoom : 19,
-				minZoom : MIN_ZOOM
-			});
-			var AviationLayer = new L.CanvasMarkerLayer({
-				maxZoom : 19,
-				minZoom : MIN_ZOOM
-			});
-			var LitStreetsLayer = new L.LayerGroup([],{
-				maxZoom : 19,
-				minZoom : MIN_ZOOM
-			});
-			var UnLitStreetsLayer = new L.LayerGroup([],{
-				maxZoom : 19,
-				minZoom : MIN_ZOOM
-			});
-
-			var OSM_carto = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-				maxZoom: 20,
-				attribution: 'Map data &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-			});
-			OSM_carto._layerName = 'OSM_carto';
-			var OSM_hot = L.tileLayer('https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png', {
-				maxZoom: 20,
-				attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-			});			
-			OSM_hot._layerName = 'OSM_hot';
-			var OSM_carto_dark = L.tileLayer('https://cartodb-basemaps-{s}.global.ssl.fastly.net/dark_all/{z}/{x}/{y}.png', {
-				maxZoom: 20,
-				attribution: '&copy; Map tiles by Carto, under CC BY 3.0. | &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-			});			
-			OSM_carto_dark._layerName = 'OSM_carto_dark';
-			var OpenTopoMap = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
-				maxZoom: 17,
-				attribution: 'Map data: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, <a href="https://viewfinderpanoramas.org">SRTM</a> | Map style: &copy; <a href="https://opentopomap.org">OpenTopoMap</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC-BY-SA</a>)'
-			});
-			OpenTopoMap._layerName = 'OpenTopoMap';
-
-			var map = new L.Map('map');
-
-			var baseMaps = {
-				"OpenStreetMap Carto": OSM_carto,
-				"OpenStreetMap HOT": OSM_hot,
-				"OpenStreetMap Carto Dark": OSM_carto_dark,
-				"OpenTopoMap": OpenTopoMap
-			};
-
-			var overlayMaps = {
-				"<span id='layer_street_lights_lowzoom'>Street Lights Low Zoom</span>": StreetLightsLowZoomLayer,
-				"<span id='layer_street_lights'>Street Lights</span>": StreetLightsLayer,
-				"<span id='layer_aviation_lights'>Aviation Lights</span>": AviationLayer,
-				"<span id='layer_lit_streets'>Lit Streets</span>": LitStreetsLayer,
-				"<span id='layer_unlit_streets'>Unlit Streets</span>": UnLitStreetsLayer
-			};
-
-			// add locate control:			
-			if (SHOW_GEOLOCATE_BUTTON) {
-				let lc = L.control.locate({
-					setView : "once",
-					initialZoomLevel : 13,
-					showCompass : false,
-					drawCircle : false,
-					drawMarker : false,
-					clickBehavior: {
-						inView : "setView",
-						outOfView : "setView",
-						inViewNotFollowing : "setView"
-					}
-				}).addTo(map);
-			}
-
-			// add LanguageSelector
-			let LanguageSelector = new L.Control.LanguageSelector();
-			map.addControl(LanguageSelector);
-			
-			// add maps
-			L.control.layers(baseMaps, overlayMaps).addTo(map);
-
-			// add opacity control
-			let g_opacityHasData = OPACITY_HAS_DATA; // opacity level when showing street lights
-			let g_opacityNoData = OPACITY_NO_DATA; // opacity level when not showing street lights
-			let current_layer = OSM_carto
-			let opacitySlider = new L.Control.opacitySlider();
-			map.addControl(opacitySlider);
-			opacitySlider.setOpacityLayer(current_layer);
-
-			// add geocoder
-			var geocoder = L.Control.geocoder({
-				defaultMarkGeocode: false
-			}).on('markgeocode', function(e) {
-				var bbox = e.geocode.bbox;
-				map.fitBounds(bbox,{maxZoom : 14});
-			})
-			geocoder.addTo(map);
-			
-			loadingcounter = 0;
-
-
-			// default starting view of whole world
-			var ort = new L.LatLng(41.312, 12.766);
-			map.setView(ort, 6).addLayer(current_layer);
-			// Request rough IP-based location if none is found in URL
-			if (document.URL.search(/#/)==-1){
-				L.GeoLocation.centerMapOnPosition(map, 8)
-			}
-
-			// Default layers
-			map.addLayer(StreetLightsLayer);
-			map.addLayer(AviationLayer);
-			// Activate layer from the start when URL contains streets_lit or streets_unlit
-			if(window.location.search.indexOf("streets_lit") != -1) {
-				map.addLayer(LitStreetsLayer);
-			}
-			if(window.location.search.indexOf("streets_unlit") != -1) {
-				map.addLayer(UnLitStreetsLayer);
-			}
-
-			//Trigger reload when layers are added or removed
-			StreetLightsLowZoomLayer.on('add',function(){MoveCall(2);});
-			StreetLightsLowZoomLayer.on('remove',function(){MoveCall(3);});
-			StreetLightsLayer.on('add',function(){MoveCall(1);});
-			StreetLightsLayer.on('remove',function(){MoveCall(4);});
-			AviationLayer.on('add',function(){MoveCall(1);});
-			AviationLayer.on('remove',function(){MoveCall(3);});
-			LitStreetsLayer.on('add',function(){MoveCall(1);});
-			LitStreetsLayer.on('remove',function(){MoveCall(3);});
-			UnLitStreetsLayer.on('add',function(){MoveCall(1);});
-			UnLitStreetsLayer.on('remove',function(){MoveCall(3);});
-			
-			//Permalink
-			var hash = new L.Hash(map);
-			map.on('moveend',function(){MoveCall(0);});
-
-			function openinJOSM(type, ID){
-				$.ajax({
-				  url: "http://127.0.0.1:8111/load_and_zoom?left="+lefttop.lng+"&right="+rightbottom.lng+"&top="+lefttop.lat+"&bottom="+rightbottom.lat+"&select="+type+ID
-				});
-			}
-
-
-			map.on('baselayerchange', function (e) {
-				current_layer = e.layer;
-				opacitySlider.setOpacityLayer(current_layer);
-				// Set the base layer opacity according to whether data are shown
-				try {
-					var op = (typeof getLayerOpacity === 'function') ? getLayerOpacity(current_layer, g_showData) : (g_showData ? OPACITY_HAS_DATA : OPACITY_NO_DATA);
-					if (current_layer && typeof current_layer.setOpacity === 'function') current_layer.setOpacity(op);
-					$("#opacity_slider").slider("option", "value", op * 100);
-				} catch (err) {}
-			});
-			
-		</script>
-		<div id="zoomwarning_cont" style="display:none">
-			<div id="zoomwarning">
-				<p id="zoomtext">Zoom in to load data</p>
-				<p><a onclick="loadLowZoomDataOnce()" id="update_lowzoom_data">Update low zoom overview (1x)</a><a onclick="loadLowZoomDataOnce()" id="load_lowzoom_data">Load low zoom overview (1x)</a> <a onclick="clearLowZoomData()" id="clear_lowzoom_data">(Clear)</a></p>
-			</div>
-		</div>
-		<div id="loading_cont" style="display:none">
-			<div id="loading"><span id="loading_icon" class="loading_spinner"></span><span id="loading_text"></span></div>
-		</div>
-		
-		<div id="options_cont">
-			<div id="options">
-				<small><a target="_new" href="./about.html" id="aboutmap">About this map</a></small>
-			</div>
-		</div>
-
-	</body>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="ui.js"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
 </html>

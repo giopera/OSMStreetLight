@@ -56,12 +56,18 @@ Feel free to propose more key or values by a Pull Request.
 
 ## Einstellungen / Settings
 
-Die folgenden Einstellungen können in `js/settings.js` geändert werden:
+Die folgenden Einstellungen können in `config.js` geändert werden:
 
-The following settings can be changed in `js/settings.js`:
+The following settings can be changed in `config.js`:
 
-* `API_URL` Address of the API (see below). On localhost, `?api=http://localhost:8083` in the page address selects another one.
-* `SHOW_GEOLOCATE_BUTTON` = `true`|`false` Disable the geolocate button (e.g. if only http is available as most modern browsers will deny geolocation without https)
+* `apiUrl` Address of the API (see below). On localhost, `?api=http://localhost:8083` in the page address selects another one.
+* `maptilerKey`, `maptilerMap` Basemap from MapTiler. Without a key, or when MapTiler refuses it, the official OSM vector tiles are used.
+* `center`, `zoom` First view.
+
+`ui.css` and `ui.js` (header, site menu, place search, status, details panel, tag tables, editor
+links) are the same files in all five map sites: charging, fuel, parking, signs and lights. The
+`data-site` attribute of `<body>` selects the site. After a change, copy both files to the other
+repositories.
 
 ## API (`backend/`)
 
