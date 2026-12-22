@@ -98,13 +98,11 @@ func TestAPI(t *testing.T) {
 	setStatus("ready")
 
 	for path, want := range map[string][]string{
-		"/v1/lights" + box:                                {"node/1", "node/2", "node/3"},
-		"/v1/lights" + box + "&xmas=1":                    {"node/1", "node/2", "node/3", "node/4"},
-		"/v1/lights" + box + "&newer=2025-06-01":          {"node/2"},
-		"/v1/lights" + box + "&older=2025-06-01T00:00:00": {"node/1", "node/3"},
-		"/v1/streets" + box:                               {"way/1", "way/2"},
-		"/v1/streets" + box + "&lit=yes":                  {"way/1"},
-		"/v1/streets" + box + "&lit=no":                   {"way/2"},
+		"/v1/lights" + box:               {"node/1", "node/2", "node/3"},
+		"/v1/lights" + box + "&xmas=1":   {"node/1", "node/2", "node/3", "node/4"},
+		"/v1/streets" + box:              {"way/1", "way/2"},
+		"/v1/streets" + box + "&lit=yes": {"way/1"},
+		"/v1/streets" + box + "&lit=no":  {"way/2"},
 	} {
 		w := get(path)
 		var fc struct {
@@ -140,7 +138,7 @@ func TestAPI(t *testing.T) {
 		t.Errorf("density: %+v, %v", d, err)
 	}
 
-	for _, path := range []string{"/v1/lights", "/v1/lights?bbox=1,2", "/v1/lights" + box + "&newer=yesterday",
+	for _, path := range []string{"/v1/lights", "/v1/lights?bbox=1,2",
 		"/v1/lights" + box + "&limit=101", "/v1/streets" + box + "&lit=maybe", "/v1/density" + box, "/v1/density" + box + "&zoom=99"} {
 		if w := get(path); w.Code != http.StatusBadRequest {
 			t.Errorf("%s: HTTP %d, want 400", path, w.Code)

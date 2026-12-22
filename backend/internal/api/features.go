@@ -55,16 +55,6 @@ func intParam(q url.Values, name string, def, lo, hi int) (int, error) {
 	return n, nil
 }
 
-// parseTime reads a date or a date and time (UTC unless it has an offset).
-func parseTime(s string) (time.Time, error) {
-	for _, layout := range []string{"2006-01-02", "2006-01-02T15:04:05", time.RFC3339} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t, nil
-		}
-	}
-	return time.Time{}, errors.New("use YYYY-MM-DD or YYYY-MM-DDThh:mm:ssZ")
-}
-
 // query is a feature query: a condition and its arguments.
 type query struct {
 	where []string
@@ -86,17 +76,6 @@ func (s *Server) parseQuery(v url.Values, geom string) (*query, error) {
 	q := &query{}
 	q.where = append(q.where, fmt.Sprintf("%s && ST_MakeEnvelope(%s::float8, %s::float8, %s::float8, %s::float8, 4326)",
 		geom, q.arg(b[0]), q.arg(b[1]), q.arg(b[2]), q.arg(b[3])))
-	// newer and older follow the last edit of the object, like the
-	// (newer:"...") filter of Overpass.
-	for name, op := range map[string]string{"newer": ">", "older": "<="} {
-		if x := v.Get(name); x != "" {
-			t, err := parseTime(x)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", name, err)
-			}
-			q.where = append(q.where, "timestamp "+op+" "+q.arg(t))
-		}
-	}
 	if q.limit, err = intParam(v, "limit", s.cfg.APIMaxFeatures, 1, s.cfg.APIMaxFeatures); err != nil {
 		return nil, err
 	}
