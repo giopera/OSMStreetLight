@@ -395,19 +395,7 @@ function startRequest(bbox) {
 function loadData(north, west, south, east) {
 	showLoading();
 
-	if(new Date(newer.getCurrentDate()) >= new Date(older.getCurrentDate())){
-		let tmp = older.getCurrentDate();
-		older.setDate(newer.getCurrentDate());
-		newer.setDate(tmp);
-	}
-
 	const lightParams = {}, streetParams = {};
-	if (newer.getCurrentDate() != "T00:00:00") {
-		lightParams.newer = streetParams.newer = newer.getCurrentDate();
-	}
-	if (older.getCurrentDate() != "T00:00:00") {
-		lightParams.older = older.getCurrentDate();
-	}
 	if (new Date().getMonth() == 11) { // show christmas trees only in December
 		lightParams.xmas = 1;
 	}

@@ -12,8 +12,6 @@
         "description": "Nodes with highway=street_lamp, light_source=*, tower:type=lighting or aeroway=navigationaid.",
         "parameters": [
           {"$ref": "#/components/parameters/bbox"},
-          {"$ref": "#/components/parameters/newer"},
-          {"$ref": "#/components/parameters/older"},
           {"name": "xmas", "in": "query", "description": "1 to include xmas:feature=tree", "schema": {"type": "string", "enum": ["1"]}},
           {"$ref": "#/components/parameters/limit"}
         ],
@@ -26,8 +24,6 @@
         "parameters": [
           {"$ref": "#/components/parameters/bbox"},
           {"name": "lit", "in": "query", "description": "yes: lit streets only; no: unlit streets only (lit=no or disused)", "schema": {"type": "string", "enum": ["yes", "no"]}},
-          {"$ref": "#/components/parameters/newer"},
-          {"$ref": "#/components/parameters/older"},
           {"$ref": "#/components/parameters/limit"}
         ],
         "responses": {"200": {"$ref": "#/components/responses/features"}, "400": {"description": "Invalid parameter"}, "503": {"description": "Database unavailable, or data being imported"}}
@@ -55,8 +51,6 @@
   "components": {
     "parameters": {
       "bbox": {"name": "bbox", "in": "query", "required": true, "description": "minLon,minLat,maxLon,maxLat", "schema": {"type": "string"}, "example": "11.72,45.73,11.75,45.75"},
-      "newer": {"name": "newer", "in": "query", "description": "Only objects last edited after this date (YYYY-MM-DD, or with a time)", "schema": {"type": "string"}},
-      "older": {"name": "older", "in": "query", "description": "Only objects last edited up to this date", "schema": {"type": "string"}},
       "limit": {"name": "limit", "in": "query", "description": "Highest number of features (truncated is true when there are more)", "schema": {"type": "integer", "default": 20000, "maximum": 20000}}
     },
     "responses": {

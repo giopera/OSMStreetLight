@@ -81,8 +81,8 @@ There is nothing to compare or compute, so it is a single container that keeps n
 
 | Endpoint | |
 | --- | --- |
-| `GET /v1/lights?bbox=minLon,minLat,maxLon,maxLat` | Lamps, floodlights and aviation lights (GeoJSON). `newer`, `older`: by date of the last edit; `xmas=1`: Christmas trees too. |
-| `GET /v1/streets?bbox=...` | Streets with a `lit` tag (GeoJSON). `lit=yes` or `lit=no`, `newer`, `older`. |
+| `GET /v1/lights?bbox=minLon,minLat,maxLon,maxLat` | Lamps, floodlights and aviation lights (GeoJSON). `xmas=1`: Christmas trees too. |
+| `GET /v1/streets?bbox=...` | Streets with a `lit` tag (GeoJSON). `lit=yes` or `lit=no`. |
 | `GET /v1/density?bbox=...&zoom=11` | Lamps grouped by screen pixel, `[lon, lat, count]`, for the low zoom overview. |
 | `GET /v1/status` | State of the feed and time of the OSM data. |
 | `GET /docs` | OpenAPI page. |
