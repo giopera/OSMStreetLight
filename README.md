@@ -93,6 +93,10 @@ There is nothing to compare or compute, so it is a single container that keeps n
 | `GET /v1/status` | State of the feed and time of the OSM data. |
 | `GET /docs` | OpenAPI page. |
 
+Below zoom 14 the page draws the lamps as image tiles: `app.js` asks `/v1/density` for one tile at a
+time and paints the glow in the browser (the `glow://` protocol), so the cost for the graphics card does
+not depend on how many lamps there are. From zoom 14 it shows the single lights from `/v1/lights`.
+
 ### Running (Docker)
 
 It needs a running [osm-updater](https://github.com/giopera/osm-updater) on the same host.

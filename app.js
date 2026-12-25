@@ -143,7 +143,8 @@
   }
 
   // ---------------------------------------------------------------- mappa
-  const map = UI.createMap(cfg);
+  // Meno tile fuori vista tenute in memoria: sui telefoni è quella che manca.
+  const map = UI.createMap(cfg, { maxTileCacheZoomLevels: 2 });
   const empty = { type: "FeatureCollection", features: [] };
   const fc = (features) => ({ type: "FeatureCollection", features });
   const brightness = document.getElementById("brightness");
@@ -182,7 +183,7 @@
 
   map.on("style.load", () => { // anche dopo il passaggio alla mappa di base di riserva
     if (map.getSource("lights")) return;
-    for (const id of ["streets", "density", "lights"]) map.addSource(id, { type: "geojson", data: empty });
+    for (const id of ["streets", "lights"]) map.addSource(id, { type: "geojson", data: empty });
     map.addLayer({ id: "dim", type: "background", paint: { "background-color": "#04060c", "background-opacity": dim() } });
     // I nomi della mappa di base restano sopra il velo scuro, chiari su fondo scuro.
     for (const l of map.getStyle().layers.filter((x) => x.type === "symbol")) {
@@ -200,14 +201,11 @@
         layout: { "line-cap": dash ? "butt" : "round" },
         paint: { "line-color": colour, "line-opacity": 0.75, "line-width": width, ...(dash ? { "line-dasharray": dash } : {}) } });
     }
-    map.addLayer({ id: "density", type: "circle", source: "density",
-      paint: { "circle-color": "#ffe08a", "circle-blur": 0.7,
-               "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 1.6, 10, 2.2, 14, 4],
-               "circle-opacity": ["interpolate", ["linear"], ["get", "n"], 1, 0.55, 8, 1] } });
+    addGlow();
     // 32 px a zoom 14, 12 px in più per ogni livello; il faro direzionale ha la luce in un angolo.
     const px = (z) => ["/", ["max", 9, ["+", 32 + 12 * (z - DETAIL_ZOOM), ["*", 12, ["get", "size"]]]], ICON];
     const symbol = { "icon-image": ["concat", "light|", ["get", "icon"]], "icon-allow-overlap": true, "icon-ignore-placement": true,
-      "icon-size": ["interpolate", ["linear"], ["zoom"], 14, px(14), 22, px(22)], "icon-rotate": ["get", "rot"], "icon-rotation-alignment": "map",
+      "icon-size": ["interpolate", ["linear"], ["zoom"], 12, px(12), 14, px(14), 22, px(22)], "icon-rotate": ["get", "rot"], "icon-rotation-alignment": "map",
       "icon-anchor": ["case", ["get", "corner"], "top-left", "center"],
       // nel faro direzionale la lampada è a 1/16 dal bordo: si riporta sul punto
       "icon-offset": ["case", ["get", "corner"], ["literal", [-ICON / 16, -ICON / 16]], ["literal", [0, 0]]] };
@@ -219,6 +217,11 @@
       paint: { "text-color": "#fff", "text-halo-color": "#04060c", "text-halo-width": 1.5 } });
     render();
   });
+  function addGlow() {
+    map.addSource("glow", { type: "raster", tiles: ["glow://{z}/{x}/{y}"], tileSize: TILE, maxzoom: DETAIL_ZOOM, bounds: [6.5, 35.2, 18.7, 47.2] }); // Italia
+    const below = map.getStyle().layers.find((l) => l.type === "symbol" || l.source === "lights"); // sotto i nomi dei luoghi
+    map.addLayer({ id: "glow", type: "raster", source: "glow", paint: { "raster-fade-duration": 150 } }, below?.id);
+  }
   // Il font deve esistere nello stile in uso: si prende quello di un'etichetta della mappa.
   function textFont() {
     for (const l of map.getStyle().layers) {
@@ -251,102 +254,201 @@
   });
 
   // ---------------------------------------------------------------- dati
-  const withId = (prefix) => (data) => ({ truncated: data.truncated, features: data.features.map((f) => ({ id: prefix + f.properties.id, geometry: f.geometry, tags: f.properties.tags, num: f.properties.id })) });
-  const onChange = () => render();
+  // Ogni oggetto è preparato per la mappa una volta sola, quando arriva la sua tile.
+  const prepare = (prefix, extra) => (data) => ({ truncated: data.truncated, features: data.features.map((f) => {
+    const o = { id: prefix + f.properties.id, geometry: f.geometry, tags: f.properties.tags, num: f.properties.id };
+    return Object.assign(o, extra(o));
+  }) });
+  const onChange = () => scheduleRender();
   const lights = UI.tileLoader({ zoom: 15, onChange,
-    load: (bbox) => UI.getJSON(`${API}/v1/lights?bbox=${bbox}${DECEMBER ? "&xmas=1" : ""}`).then(withId("n")) });
+    load: (bbox) => UI.getJSON(`${API}/v1/lights?bbox=${bbox}${DECEMBER ? "&xmas=1" : ""}`).then(prepare("n", lightPoints)) });
   const streets = UI.tileLoader({ zoom: 14, onChange,
-    load: (bbox) => UI.getJSON(`${API}/v1/streets?bbox=${bbox}`).then(withId("w")) });
+    load: (bbox) => UI.getJSON(`${API}/v1/streets?bbox=${bbox}`).then(prepare("w", streetLine)) });
 
-  // Panoramica: i lampioni raggruppati per pixel dello schermo. L'API conta in tile
-  // da 256 px, la mappa in tile da 512: stesso dettaglio con uno zoom in più.
-  let density = { key: "", cells: [], total: null }, request = null, densityError = null;
-  async function loadDensity() {
-    const b = map.getBounds(), zoom = Math.floor(map.getZoom()) + 1, step = 360 / 2 ** (zoom + 1);
-    const snap = (v, round) => (round(v / step) * step).toFixed(5); // così la cache del browser serve
-    const key = `bbox=${snap(b.getWest(), Math.floor)},${snap(b.getSouth(), Math.floor)},${snap(b.getEast(), Math.ceil)},${snap(b.getNorth(), Math.ceil)}&zoom=${zoom}`;
-    if (key === density.key) return;
-    request?.abort();
-    const mine = (request = new AbortController());
-    document.getElementById("loading").hidden = false;
+  // Panoramica: tile di immagini disegnate qui con i lampioni raggruppati per pixel.
+  // Spostando la mappa si caricano solo le tile nuove, e il costo per la scheda
+  // grafica non dipende da quanti lampioni ci sono.
+  const TILE = 512, SCALE = window.devicePixelRatio > 1 ? 2 : 1, MARGIN = 14; // px oltre il bordo: gli aloni passano da una tile all'altra
+  let glowError = null;
+  maplibregl.addProtocol("glow", async ({ url }, abort) => {
+    const [z, x, y] = url.slice(7).split("/").map(Number);
+    const n = 2 ** z, m = MARGIN / TILE;
+    const lon = (v) => (v / n) * 360 - 180;
+    const lat = (v) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * v) / n))) * 180) / Math.PI;
+    const bbox = [lon(x - m), lat(y + 1 + m), lon(x + 1 + m), lat(y - m)].map((v) => v.toFixed(6)).join(",");
     try {
-      const res = await fetch(`${API}/v1/density?${key}`, { signal: mine.signal });
+      // L'API conta in tile da 256 px, queste sono da 512: stesso dettaglio con uno zoom in più.
+      const res = await fetch(`${API}/v1/density?bbox=${bbox}&zoom=${z + 1}`, { signal: abort.signal });
       if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
-      const d = await res.json();
-      density = { key, cells: d.cells, total: d.total };
-      densityError = null;
+      const { cells } = await res.json();
+      if (glowError) { glowError = null; scheduleRender(); }
+      return { data: await createImageBitmap(drawGlow(cells, z, x, y)) };
+    } catch (err) {
+      if (err.name !== "AbortError") { glowError = err; scheduleRender(); }
+      throw err;
+    }
+  });
+  // Un lampione è un punto netto con un alone tenue. Le luci si sommano, e dove sono
+  // fitte il colore va dall'ambra al bianco: le città risaltano senza una macchia uniforme.
+  const KERNEL = (() => {
+    const r = MARGIN * SCALE, size = 2 * r + 1, k = new Float32Array(size * size);
+    for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
+      const d = Math.hypot(i - r, j - r) / SCALE;
+      if (d < MARGIN) k[j * size + i] = Math.exp(-(d * d) / 1.9) + 0.06 * Math.exp(-(d * d) / 32);
+    }
+    return { r, size, k };
+  })();
+  const RAMP = (() => { // luce sommata (0..4) -> rgba
+    const stops = [[0, 255, 172, 70], [0.7, 255, 208, 104], [2, 255, 230, 156], [4, 255, 250, 228]], out = new Uint8ClampedArray(1024 * 4);
+    for (let i = 0; i < 1024; i++) {
+      const v = i / 256, j = Math.max(1, stops.findIndex((s) => s[0] >= v)), a = stops[j - 1], b = stops[j], t = (v - a[0]) / (b[0] - a[0]);
+      for (let c = 1; c < 4; c++) out[i * 4 + c - 1] = a[c] + (b[c] - a[c]) * t;
+      out[i * 4 + 3] = 255 * (1 - Math.exp(-2.2 * v));
+    }
+    return out;
+  })();
+  function drawGlow(cells, z, x, y) {
+    if (!cells.length) return new ImageData(1, 1);
+    const side = TILE * SCALE, world = side * 2 ** z, sum = new Float32Array(side * side), { r, size, k } = KERNEL;
+    const exposure = Math.min(1, 0.4 + 0.12 * Math.max(0, z - 5)); // da lontano le luci sono più fitte
+    for (const [lon, lat, count] of cells) {
+      const sin = Math.sin((lat * Math.PI) / 180);
+      const left = Math.floor(((lon + 180) / 360) * world - x * side) - r;
+      const top = Math.floor((0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * world - y * side) - r;
+      const w = exposure * (0.55 + 0.2 * Math.log2(count));
+      const i0 = Math.max(0, -left), i1 = Math.min(size, side - left), j1 = Math.min(size, side - top);
+      for (let j = Math.max(0, -top); j < j1; j++) {
+        const to = (top + j) * side + left, from = j * size;
+        for (let i = i0; i < i1; i++) sum[to + i] += w * k[from + i];
+      }
+    }
+    const img = new ImageData(side, side), px = new Uint32Array(img.data.buffer), ramp = new Uint32Array(RAMP.buffer);
+    for (let i = 0; i < sum.length; i++) if (sum[i] > 0.004) px[i] = ramp[Math.min(1023, (sum[i] * 256) | 0)];
+    return img;
+  }
+
+  // Quanti lampioni ci sono nella vista: a zoom 0 l'API risponde con il solo totale.
+  let total = { key: "", n: null }, request = null;
+  async function loadTotal() {
+    const b = map.getBounds();
+    const key = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((v) => v.toFixed(4)).join(",");
+    if (key === total.key) return;
+    request?.abort();
+    request = new AbortController();
+    try {
+      const res = await fetch(`${API}/v1/density?bbox=${key}&zoom=0`, { signal: request.signal });
+      total = { key, n: res.ok ? (await res.json()).total : null };
     } catch (err) {
       if (err.name === "AbortError") return;
-      console.error(err);
-      densityError = err;
+      total = { key: "", n: null }; // l'errore lo mostrano già le tile
     }
-    if (request === mine) { request = null; document.getElementById("loading").hidden = true; }
-    render();
+    scheduleRender();
   }
 
   function update() {
     if (map.getZoom() >= DETAIL_ZOOM) {
       if (on.has("lamps") || on.has("aviation") || on.has("xmas")) lights.update();
       if (on.has("lit") || on.has("unlit")) streets.update();
-    } else if (on.has("lamps")) loadDensity();
-    render();
+    } else if (on.has("lamps")) loadTotal();
+    scheduleRender();
+  }
+  function retry() {
+    if (glowError && map.getSource("glow")) { // MapLibre non richiede di nuovo le tile fallite
+      glowError = null;
+      map.removeLayer("glow");
+      map.removeSource("glow");
+      addGlow();
+    }
+    update();
   }
   map.on("moveend", update);
   map.on("load", update);
-  // Durante lo zoom la panoramica resta finché non ci sono le singole luci.
-  map.on("zoomend", () => render());
 
   const isLit = (v) => v !== "no" && v !== "disused";
   const dashOf = (v) => (v === "limited" || v === "interval" ? "dashed" : v === "automatic" ? "dotted" : "solid");
+  function lightPoints(f) {
+    const l = readLight(f.tags);
+    const points = spread(l, f.geometry.coordinates).map((s) => {
+      const icon = iconOf(l, s.direction), corner = icon.startsWith("floodlight_directed");
+      return { type: "Feature", geometry: { type: "Point", coordinates: s.pos },
+        properties: { id: f.id, lon: s.pos[0], lat: s.pos[1], icon, corner, size: sizeOf(l), ref: s.ref, flash: l.flash,
+          rot: Number.isFinite(s.direction) && l.source !== "xmas" ? s.direction - (corner ? 135 : 0) : 0 } };
+    });
+    return { light: l, points };
+  }
+  function streetLine(f) {
+    const lit = isLit(f.tags.lit);
+    return { kind: lit ? "lit" : "unlit", line: { type: "Feature", geometry: f.geometry, properties: { id: f.id, lit, dash: dashOf(f.tags.lit) } } };
+  }
+  // Passa i dati alla mappa solo se sono cambiati: farlo a ogni tile o movimento blocca la pagina.
+  const sent = {};
+  function setData(id, features) {
+    const source = map.getSource(id), old = sent[id];
+    if (!source || (old?.source === source && old.features.length === features.length && old.features.every((f, i) => f === features[i]))) return false;
+    sent[id] = { source, features };
+    source.setData(fc(features));
+    return true;
+  }
+  // Più richieste ravvicinate (una per ogni tile che arriva) diventano un solo disegno.
+  let timer = null;
+  function scheduleRender() {
+    timer ??= setTimeout(() => { timer = null; render(); }, 120);
+  }
+
+  // Nel passaggio tra panoramica e singole luci le une restano finché le altre non sono
+  // disegnate ("idle"), così la mappa non resta mai vuota.
+  let phase = null, holding = null;
+  function hold() {
+    const mine = (holding = {});
+    map.once("idle", () => { if (holding === mine) { holding = null; scheduleRender(); } });
+    map.triggerRepaint();
+  }
+
   let shown = new Map(), blinking = false;
   async function render() {
     if (!map.getSource("lights")) return;
     const detail = map.getZoom() >= DETAIL_ZOOM, b = map.getBounds(), counts = {};
+    const wantLights = on.has("lamps") || on.has("aviation") || on.has("xmas");
+    if (phase !== detail) { phase = detail; hold(); }
+    const showGlow = on.has("lamps") && (!detail || !!holding || lights.state().loading);
+    if (map.getLayer("glow")) map.setLayoutProperty("glow", "visibility", showGlow ? "visible" : "none");
+    for (const [k] of LAYERS) items[k].querySelector(".lg-n").textContent = "";
+    if (!detail && on.has("lamps") && total.n != null) items.lamps.querySelector(".lg-n").textContent = NUM.format(total.n);
+    notices(detail);
+    if (!detail && on.has("lamps") && holding) return;
     shown = new Map();
     const points = [], ways = [], needed = new Set();
     blinking = false;
     if (detail) {
-      for (const f of lights.features()) {
-        const l = readLight(f.tags), at = f.geometry.coordinates;
-        if (b.contains(at)) counts[l.layer] = (counts[l.layer] || 0) + 1;
+      if (wantLights) for (const f of lights.features()) {
+        const l = f.light;
+        if (b.contains(f.geometry.coordinates)) counts[l.layer] = (counts[l.layer] || 0) + 1;
         if (!on.has(l.layer)) continue;
-        shown.set(f.id, { ...f, light: l });
-        for (const s of spread(l, at)) {
-          const icon = iconOf(l, s.direction), corner = icon.startsWith("floodlight_directed");
-          needed.add(icon);
-          blinking = blinking || l.flash;
-          points.push({ type: "Feature", geometry: { type: "Point", coordinates: s.pos },
-            properties: { id: f.id, lon: s.pos[0], lat: s.pos[1], icon, corner, size: sizeOf(l), ref: s.ref, flash: l.flash,
-              rot: Number.isFinite(s.direction) && l.source !== "xmas" ? s.direction - (corner ? 135 : 0) : 0 } });
-        }
+        shown.set(f.id, f);
+        blinking = blinking || l.flash;
+        for (const p of f.points) { needed.add(p.properties.icon); points.push(p); }
       }
-      if (on.has("lit") || on.has("unlit")) {
-        for (const f of streets.features()) {
-          const lit = isLit(f.tags.lit), k = lit ? "lit" : "unlit";
-          counts[k] = (counts[k] || 0) + 1;
-          if (!on.has(k)) continue;
-          shown.set(f.id, f);
-          ways.push({ type: "Feature", geometry: f.geometry, properties: { id: f.id, lit, dash: dashOf(f.tags.lit) } });
-        }
+      if (on.has("lit") || on.has("unlit")) for (const f of streets.features()) {
+        counts[f.kind] = (counts[f.kind] || 0) + 1;
+        if (!on.has(f.kind)) continue;
+        shown.set(f.id, f);
+        ways.push(f.line);
       }
+      for (const [k] of LAYERS) if (counts[k] != null) items[k].querySelector(".lg-n").textContent = NUM.format(counts[k]);
     }
-    for (const [k] of LAYERS) items[k].querySelector(".lg-n").textContent = detail && counts[k] != null ? NUM.format(counts[k]) : "";
-    if (!detail && on.has("lamps") && density.total != null) items.lamps.querySelector(".lg-n").textContent = NUM.format(density.total);
-    notices(detail);
-    map.getSource("density").setData(!detail && on.has("lamps")
-      ? fc(density.cells.map(([lon, lat, n]) => ({ type: "Feature", geometry: { type: "Point", coordinates: [lon, lat] }, properties: { n } }))) : empty);
-    map.getSource("streets").setData(fc(ways));
+    setData("streets", ways);
     const turn = (render.turn = (render.turn || 0) + 1);
     await Promise.all([...needed].filter((n) => !map.hasImage("light|" + n)).map(async (n) => {
       const data = await loadIcon(n);
       if (data && !map.hasImage("light|" + n)) map.addImage("light|" + n, data);
     }));
-    if (turn === render.turn) map.getSource("lights")?.setData(fc(points));
+    if (turn === render.turn && setData("lights", points) && detail && showGlow) hold();
   }
   function notices(detail) {
-    const st = [lights.state(), streets.state()];
-    const failed = detail ? st[0].failed || st[1].failed : densityError;
-    if (failed) UI.notice(UI.errorText(failed), "Riprova", update);
+    // state() elenca le tile da 1 km della vista: da lontano sono milioni e bloccano la pagina.
+    const st = detail ? [lights.state(), streets.state()] : [];
+    const failed = detail ? st[0].failed || st[1].failed : on.has("lamps") && glowError;
+    if (failed) UI.notice(UI.errorText(failed), "Riprova", retry);
     else if (detail && st.some((s) => s.truncated)) UI.notice("Troppi oggetti in questa zona: ne vedi solo una parte");
     else if (!detail && (on.has("lit") || on.has("unlit") || !on.has("lamps")))
       UI.notice("Avvicinati per vedere le strade e le altre luci", "Ingrandisci", () => map.easeTo({ zoom: DETAIL_ZOOM + 0.5 }));
