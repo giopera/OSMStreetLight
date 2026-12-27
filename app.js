@@ -21,11 +21,11 @@
   const glow = (c) => `<span class="glow" style="--c:${c}"></span>`;
   const line = (c, style) => `<span class="line" style="border-color:${c};border-top-style:${style || "solid"}"></span>`;
   const LAYERS = [
-    ["lamps", glow("#ffe27a"), "Lampioni e fari", "Lampioni, fari e altre luci", true],
-    ["aviation", glow("#6fa8ff"), "Luci di aviazione", "Luci di piste e aeroporti, segnalazione di ostacoli", true],
-    ...(DECEMBER ? [["xmas", glow("#4ade80"), "Alberi di Natale", "Alberi di Natale, solo a dicembre", true]] : []),
-    ["lit", line("#ffd97a"), "Strade illuminate", "Strade con lit=yes; a tratti se accese solo in certi orari o in automatico", false],
-    ["unlit", line("#e0565b"), "Strade non illuminate", "Strade con lit=no o con luci in disuso", false],
+    ["lamps", glow("#ffe27a"), "Lampioni E Fari", "Lampioni, fari e altre luci", true],
+    ["aviation", glow("#6fa8ff"), "Luci Di Aviazione", "Luci di piste e aeroporti, segnalazione di ostacoli", true],
+    ...(DECEMBER ? [["xmas", glow("#4ade80"), "Alberi Di Natale", "Alberi di Natale, solo a dicembre", true]] : []),
+    ["lit", line("#ffd97a"), "Strade Illuminate", "Strade con lit=yes; a tratti se accese solo in certi orari o in automatico", false],
+    ["unlit", line("#e0565b"), "Strade Non Illuminate", "Strade con lit=no o con luci in disuso", false],
   ];
   const DEFAULTS = LAYERS.filter((l) => l[4]).map(([k]) => k);
   const on = new Set(readJSON("lt-layers") || DEFAULTS);
@@ -34,7 +34,7 @@
   if (params.has("streets_unlit")) on.add("unlit");
   const legendEl = document.getElementById("legend");
   const items = {};
-  legendEl.innerHTML = '<div class="lg-title">Cosa mostrare</div>';
+  legendEl.innerHTML = '<div class="lg-title">Luci E Strade <span class="lg-scope">nella vista</span></div>';
   for (const [k, symbol, name, desc] of LAYERS) {
     const b = document.createElement("button");
     b.type = "button";
@@ -50,8 +50,8 @@
     items[k] = b;
     legendEl.append(b);
   }
-  legendEl.insertAdjacentHTML("beforeend", `<div class="lg-title">Colore della luce</div><div class="colours">${[
-    ["#ffff55", "Non indicato"], ["#cceeff", "LED"], ["#ffb000", "Sodio"], ["#ffe0bb", "Fluorescente"], ["#aaffdd", "Mercurio"], ["#ff5e00", "Gas"], ["#ffffff", "Bianca"],
+  legendEl.insertAdjacentHTML("beforeend", `<div class="lg-title">Colore Della Luce</div><div class="colours">${[
+    ["#ffff55", "Non Indicato"], ["#cceeff", "LED"], ["#ffb000", "Sodio"], ["#ffe0bb", "Fluorescente"], ["#aaffdd", "Mercurio"], ["#ff5e00", "Gas"], ["#ffffff", "Bianca"],
   ].map(([c, n]) => `<span style="--c:${c}"><i></i>${n}</span>`).join("")}</div>`);
 
   // ---------------------------------------------------------------- lettura dei tag
@@ -347,9 +347,13 @@
 
   function update() {
     if (map.getZoom() >= DETAIL_ZOOM) {
-      if (on.has("lamps") || on.has("aviation") || on.has("xmas")) lights.update();
-      if (on.has("lit") || on.has("unlit")) streets.update();
-    } else if (on.has("lamps")) loadTotal();
+      if (on.has("lamps") || on.has("aviation") || on.has("xmas") || linked?.[0] === "n") lights.update();
+      if (on.has("lit") || on.has("unlit") || linked?.[0] === "w") streets.update();
+      asked = true;
+    } else {
+      if (on.has("lamps")) loadTotal();
+      if (linked && !located) locateLinked();
+    }
     scheduleRender();
   }
   function retry() {
@@ -378,8 +382,12 @@
   }
   function streetLine(f) {
     const lit = isLit(f.tags.lit);
-    return { kind: lit ? "lit" : "unlit", line: { type: "Feature", geometry: f.geometry, properties: { id: f.id, lit, dash: dashOf(f.tags.lit) } } };
+    const points = f.geometry.type === "Polygon" ? f.geometry.coordinates[0] : f.geometry.coordinates;
+    const lons = points.map((p) => p[0]), lats = points.map((p) => p[1]);
+    const box = [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
+    return { box, kind: lit ? "lit" : "unlit", line: { type: "Feature", geometry: f.geometry, properties: { id: f.id, lit, dash: dashOf(f.tags.lit) } } };
   }
+  const inView = ([w, s, e, n], b) => w <= b.getEast() && e >= b.getWest() && s <= b.getNorth() && n >= b.getSouth();
   // Passa i dati alla mappa solo se sono cambiati: farlo a ogni tile o movimento blocca la pagina.
   const sent = {};
   function setData(id, features) {
@@ -402,6 +410,44 @@
     const mine = (holding = {});
     map.once("idle", () => { if (holding === mine) { holding = null; scheduleRender(); } });
     map.triggerRepaint();
+  }
+
+  // Indirizzo con un oggetto aperto (?r=n123 o ?r=w123): si apre appena arriva la sua tile,
+  // anche se il suo livello è spento. Se la vista non lo comprende, la posizione la dà l'API di OSM.
+  let linked = /^[nw]\d+$/.test(UI.linkedId || "") ? UI.linkedId : null, asked = false, located = false;
+  async function locateLinked() {
+    if (located) return (linked = null); // già cercato: non c'è più
+    located = true;
+    const num = linked.slice(1);
+    try {
+      const { elements } = await UI.getJSON(`https://api.openstreetmap.org/api/0.6/${linked[0] === "n" ? `node/${num}` : `way/${num}/full`}.json`);
+      const nodes = elements.filter((e) => e.type === "node"), at = nodes[nodes.length >> 1];
+      asked = false; // la nuova vista va ancora chiesta
+      map.jumpTo({ center: [at.lon, at.lat], zoom: 17 });
+    } catch (err) {
+      console.error(err);
+      linked = null;
+    }
+  }
+  function openLinked() {
+    const tiles = linked[0] === "n" ? lights : streets, f = tiles.features().find((x) => x.id === linked);
+    if (!f) {
+      const st = tiles.state();
+      if (asked && !st.loading && !st.failed) locateLinked();
+      return;
+    }
+    linked = null;
+    const layer = f.light ? f.light.layer : f.kind;
+    on.add(layer);
+    items[layer]?.setAttribute("aria-pressed", "true");
+    shown.set(f.id, f);
+    if (f.light) openLight(f.id, f.points[0].geometry.coordinates);
+    else {
+      const line = f.geometry.type === "Polygon" ? f.geometry.coordinates[0] : f.geometry.coordinates;
+      const [lng, lat] = line[line.length >> 1];
+      openStreet(f.id, { lng, lat });
+    }
+    update();
   }
 
   let shown = new Map(), blinking = false;
@@ -429,7 +475,7 @@
         for (const p of f.points) { needed.add(p.properties.icon); points.push(p); }
       }
       if (on.has("lit") || on.has("unlit")) for (const f of streets.features()) {
-        counts[f.kind] = (counts[f.kind] || 0) + 1;
+        if (inView(f.box, b)) counts[f.kind] = (counts[f.kind] || 0) + 1;
         if (!on.has(f.kind)) continue;
         shown.set(f.id, f);
         ways.push(f.line);
@@ -443,6 +489,7 @@
       if (data && !map.hasImage("light|" + n)) map.addImage("light|" + n, data);
     }));
     if (turn === render.turn && setData("lights", points) && detail && showGlow) hold();
+    if (linked && detail) openLinked();
   }
   function notices(detail) {
     // state() elenca le tile da 1 km della vista: da lontano sono milioni e bloccano la pagina.
@@ -480,7 +527,7 @@
     if (!f) return;
     const t = f.tags, l = f.light, at = f.geometry.coordinates;
     const ref = first(t, "lamp_ref", "ref");
-    UI.openDetails(centre).setHTML(`<div class="popup">
+    UI.openDetails(centre, null, id).setHTML(`<div class="popup">
       <h3>${esc(l.source === "aviation" && NAV[l.nav] ? NAV[l.nav] : SOURCE[l.source] || "Sorgente luminosa")}${ref ? ` ${esc(ref)}` : ""}</h3>
       ${table([["Operatore", first(t, "lamp_operator", "operator") || "Non indicato"], ["Tipo di lampada", word(METHOD, l.method)], ["Colore", l.colour],
         ["Supporto", word(MOUNT, l.mount)], ["Altezza", metres(t.height)], ["Altezza della luce", metres(t["light:height"])], ["Larghezza", metres(t.width)],
@@ -493,7 +540,7 @@
     const f = shown.get(id);
     if (!f) return;
     const t = f.tags;
-    UI.openDetails(at).setHTML(`<div class="popup"><h3>${esc(t.name || "Strada senza nome")}</h3>
+    UI.openDetails(at, null, id).setHTML(`<div class="popup"><h3>${esc(t.name || "Strada senza nome")}</h3>
       ${table([["Illuminata", LIT[t.lit] || t.lit]])}
       ${footer("way", f, [at.lng, at.lat])}`);
   }
