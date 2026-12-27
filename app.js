@@ -8,7 +8,6 @@
   const cfg = window.LIGHTS_CONFIG;
   const params = new URLSearchParams(location.search);
   const API = (params.get("api") || cfg.apiUrl).replace(/\/+$/, "");
-  const NUM = new Intl.NumberFormat("it-IT", { useGrouping: "always" });
   const DATE_FMT = new Intl.DateTimeFormat("it-IT", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Rome" });
   function readJSON(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (err) { return null; } }
 
@@ -42,8 +41,7 @@
     b.setAttribute("aria-pressed", String(on.has(k)));
     b.innerHTML = `${symbol}<span class="name">${name}</span><span class="lg-n"></span><span class="tip">${desc}</span>`;
     b.addEventListener("click", () => {
-      on.has(k) ? on.delete(k) : on.add(k);
-      b.setAttribute("aria-pressed", String(on.has(k)));
+      setLayer(k, !on.has(k));
       localStorage.setItem("lt-layers", JSON.stringify([...on]));
       update();
     });
@@ -282,7 +280,9 @@
       if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
       const { cells } = await res.json();
       if (glowError) { glowError = null; scheduleRender(); }
-      return { data: await createImageBitmap(drawGlow(cells, z, x, y)) };
+      const data = await createImageBitmap(drawGlow(cells, z, x, y));
+      UI.drawn();
+      return { data };
     } catch (err) {
       if (err.name !== "AbortError") { glowError = err; scheduleRender(); }
       throw err;
@@ -436,9 +436,7 @@
       return;
     }
     linked = null;
-    const layer = f.light ? f.light.layer : f.kind;
-    on.add(layer);
-    items[layer]?.setAttribute("aria-pressed", "true");
+    setLayer(f.light ? f.light.layer : f.kind, true);
     shown.set(f.id, f);
     if (f.light) openLight(f.id, f.points[0].geometry.coordinates);
     else {
@@ -458,9 +456,9 @@
     const showGlow = on.has("lamps") && (!detail || !!holding || lights.state().loading);
     if (map.getLayer("glow")) map.setLayoutProperty("glow", "visibility", showGlow ? "visible" : "none");
     for (const [k] of LAYERS) items[k].querySelector(".lg-n").textContent = "";
-    if (!detail && on.has("lamps") && total.n != null) items.lamps.querySelector(".lg-n").textContent = NUM.format(total.n);
+    if (!detail && on.has("lamps") && total.n != null) items.lamps.querySelector(".lg-n").textContent = UI.num(total.n);
     notices(detail);
-    if (!detail && on.has("lamps") && holding) return;
+    if (!detail && on.has("lamps") && holding) return UI.refreshObjects();
     shown = new Map();
     const points = [], ways = [], needed = new Set();
     blinking = false;
@@ -479,7 +477,7 @@
         shown.set(f.id, f);
         ways.push(f.line);
       }
-      for (const [k] of LAYERS) if (counts[k] != null) items[k].querySelector(".lg-n").textContent = NUM.format(counts[k]);
+      for (const [k] of LAYERS) if (counts[k] != null) items[k].querySelector(".lg-n").textContent = UI.num(counts[k]);
     }
     setData("streets", ways);
     const turn = (render.turn = (render.turn || 0) + 1);
@@ -487,14 +485,28 @@
       const data = await loadIcon(n);
       if (data && !map.hasImage("light|" + n)) map.addImage("light|" + n, data);
     }));
+    if (detail && points.length + ways.length) UI.drawn();
+    UI.refreshObjects();
     if (turn === render.turn && setData("lights", points) && detail && showGlow) hold();
     if (linked && detail) openLinked();
+  }
+  function setLayer(k, active) {
+    active ? on.add(k) : on.delete(k);
+    items[k]?.setAttribute("aria-pressed", String(active));
+  }
+  function showAll() {
+    for (const [k] of LAYERS) setLayer(k, true);
+    localStorage.setItem("lt-layers", JSON.stringify([...on]));
+    update();
   }
   function notices(detail) {
     // state() elenca le tile da 1 km della vista: da lontano sono milioni e bloccano la pagina.
     const st = detail ? [lights.state(), streets.state()] : [];
     const failed = detail ? st[0].failed || st[1].failed : on.has("lamps") && glowError;
-    if (failed) UI.notice(UI.errorText(failed), "Riprova", retry);
+    UI.dataError(failed || null, retry);
+    const hidden = !LAYERS.some(([k]) => on.has(k)); // i livelli spenti all'inizio non sono un filtro
+    UI.setFiltered(hidden, showAll);
+    if (failed || hidden) UI.notice("");
     else if (detail && st.some((s) => s.truncated)) UI.notice("Troppi oggetti in questa zona: ne vedi solo una parte");
     else if (!detail && (on.has("lit") || on.has("unlit") || !on.has("lamps")))
       UI.notice("Avvicinati per vedere le strade e le altre luci", "Ingrandisci", () => map.easeTo({ zoom: DETAIL_ZOOM + 0.5 }));
@@ -519,7 +531,7 @@
   const table = (rows) => { const r = rows.filter(([, v]) => v); return r.length ? `<table>${r.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join("")}</table>` : ""; };
   const CHANGESET = { comment: "Illuminazione stradale", hashtags: "#lampioni" };
   const footer = (type, f, at) => `<div class="links"><a href="https://www.openstreetmap.org/${type}/${f.num}" target="_blank" rel="noopener">OSM ${type}/${f.num}</a></div>
-      ${UI.editButtons(type, f.num, at, CHANGESET)}${UI.tagsTable(f.tags)}</div>`;
+      ${UI.editButtons(type, f.num, at, CHANGESET, { plain: true })}${UI.tagsTable(f.tags)}</div>`;
 
   const lightTitle = (f) => {
     const l = f.light, ref = first(f.tags, "lamp_ref", "ref");
@@ -528,38 +540,38 @@
   const WAY = { footway: "Percorso pedonale", pedestrian: "Area pedonale", steps: "Scale", cycleway: "Pista ciclabile", path: "Sentiero", service: "Strada di servizio" };
   const streetTitle = (f) => f.tags.name || (WAY[f.tags.highway] ? `${WAY[f.tags.highway]} senza nome` : "Strada senza nome");
 
-  // Oggetti nella vista, dal più vicino al centro: è l'elenco da cui si aprono senza mouse.
-  // Quasi nessun lampione ha un nome, quindi si dice quanto dista e in che direzione.
-  const POINTS = ["nord", "nord-est", "est", "sud-est", "sud", "sud-ovest", "ovest", "nord-ovest"];
+  // Righe dell'elenco da cui gli oggetti nella vista si aprono senza mouse; ui.js le ordina
+  // per distanza dal centro, che per lampioni senza nome è l'unico modo di distinguerli.
+  const LAMP = { led: "#cceeff", orange: "#ffb000", fluorescent: "#ffe0bb", mercury: "#aaffdd", gas: "#ff5e00", white: "#ffffff",
+    blue: "#6fa8ff", red: "#ff5a5a", green: "#4ade80", redwhite: "#ff9a9a" };
   function objectsInView() {
-    const b = map.getBounds(), c = map.getCenter(), kx = 111320 * Math.cos((c.lat * Math.PI) / 180), ky = 111320, out = [];
-    const flat = ([lon, lat]) => [(lon - c.lng) * kx, (lat - c.lat) * ky]; // metri dal centro
-    const add = (f, title, what, [x, y], open) => {
-      const d = Math.hypot(x, y), m = d < 100 ? Math.round(d) : Math.round(d / 10) * 10;
-      const towards = POINTS[Math.round((Math.atan2(x, y) * 4) / Math.PI + 8) % 8];
-      out.push({ id: f.id, d, title, detail: [what, m < 5 ? "al centro della mappa" : `${NUM.format(m)} m a ${towards}`].filter(Boolean).join(" · "), open });
-    };
+    if (map.getZoom() < DETAIL_ZOOM) return "Avvicinati per vedere le singole luci e strade";
+    const b = map.getBounds(), c = map.getCenter(), rows = [];
     for (const f of shown.values()) {
       if (f.light) {
-        const at = f.geometry.coordinates;
-        if (b.contains(at)) add(f, lightTitle(f), word(METHOD, f.light.method), flat(at), () => openLight(f.id, at));
+        const at = f.geometry.coordinates, l = f.light;
+        if (b.contains(at)) rows.push({ id: f.id, title: lightTitle(f), sub: word(METHOD, l.method), at,
+          color: l.source === "xmas" ? "#4ade80" : LAMP[colourOf(l)] || "#ffff55" });
       } else if (inView(f.box, b)) {
-        const at = nearestTo(f.geometry, flat);
-        add(f, streetTitle(f), f.kind === "lit" ? "Illuminata" : "Non illuminata", at, () => openStreet(f.id, { lng: c.lng + at[0] / kx, lat: c.lat + at[1] / ky }));
+        rows.push({ id: f.id, title: streetTitle(f), sub: f.kind === "lit" ? "Illuminata" : "Non illuminata", at: nearestTo(f.geometry, [c.lng, c.lat]),
+          color: f.kind === "lit" ? "#ffd97a" : "#e0565b" });
       }
     }
-    return out.sort((p, q) => p.d - q.d);
+    return rows;
   }
-  // Il punto di una strada più vicino al centro (0, 0).
-  function nearestTo(geometry, flat) {
-    const line = (geometry.type === "Polygon" ? geometry.coordinates[0] : geometry.coordinates).map(flat);
+  UI.setObjects({ title: "Luci e strade nella vista", rows: objectsInView,
+    open: ({ id, at }) => (id[0] === "n" ? openLight(id, at) : openStreet(id, { lng: at[0], lat: at[1] })) });
+  // Il punto di una strada più vicino a un altro, che è quasi sempre dentro la vista.
+  function nearestTo(geometry, [lng, lat]) {
+    const k = Math.cos((lat * Math.PI) / 180); // un grado di longitudine è più corto
+    const line = (geometry.type === "Polygon" ? geometry.coordinates[0] : geometry.coordinates).map((p) => [(p[0] - lng) * k, p[1] - lat]);
     let best = line[0];
     for (let i = 1; i < line.length; i++) {
       const [ax, ay] = line[i - 1], dx = line[i][0] - ax, dy = line[i][1] - ay, len = dx * dx + dy * dy;
       const t = len ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len)) : 0, p = [ax + t * dx, ay + t * dy];
       if (Math.hypot(...p) < Math.hypot(...best)) best = p;
     }
-    return best;
+    return [lng + best[0] / k, lat + best[1]];
   }
 
   function openLight(id, centre) { // centre: la luce cliccata, su un palo che ne ha più di una

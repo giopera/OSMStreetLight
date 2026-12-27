@@ -10,15 +10,16 @@
   <meta property="og:site_name" content="giope.re">
   <meta property="og:locale" content="it_IT">
   <meta property="og:url" content="https://lights.giope.re/">
-  <meta property="og:title" content="Lampioni e strade illuminate su OpenStreetMap">
+  <meta property="og:title" content="Lampioni: le luci e le strade illuminate su OSM">
   <meta property="og:description" content="I lampioni, i fari, le luci di aviazione e le strade illuminate italiane presenti su OpenStreetMap.">
   <meta property="og:image" content="https://lights.giope.re/og.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Mappa d'Italia di notte, con i lampioni di OpenStreetMap come punti di luce">
   <meta name="twitter:card" content="summary_large_image">
+  <link rel="preconnect" href="https://api.maptiler.com" crossorigin>
   <!-- MapLibre GL JS 4.7.1 (BSD-3-Clause), pubblicata con il sito. -->
-  <link rel="stylesheet" href="maplibre-gl.css">
+  <link rel="stylesheet" href="vendor/maplibre-gl.css">
   <link rel="stylesheet" href="ui.css">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -41,7 +42,7 @@
     </div>
   </aside>
 
-  <script src="maplibre-gl.js"></script>
+  <script src="vendor/maplibre-gl.js"></script>
   <script src="ui.js"></script>
   <script src="config.js"></script>
   <script src="app.js"></script>
