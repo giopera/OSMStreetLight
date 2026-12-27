@@ -8,7 +8,7 @@
   const cfg = window.LIGHTS_CONFIG;
   const params = new URLSearchParams(location.search);
   const API = (params.get("api") || cfg.apiUrl).replace(/\/+$/, "");
-  const NUM = new Intl.NumberFormat("it-IT");
+  const NUM = new Intl.NumberFormat("it-IT", { useGrouping: "always" });
   const DATE_FMT = new Intl.DateTimeFormat("it-IT", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Rome" });
   function readJSON(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (err) { return null; } }
 
@@ -34,7 +34,7 @@
   if (params.has("streets_unlit")) on.add("unlit");
   const legendEl = document.getElementById("legend");
   const items = {};
-  legendEl.innerHTML = '<div class="lg-title">Luci E Strade <span class="lg-scope">nella vista</span></div>';
+  legendEl.innerHTML = '<h2 class="lg-title">Luci E Strade <span class="lg-scope">nella vista</span></h2>';
   for (const [k, symbol, name, desc] of LAYERS) {
     const b = document.createElement("button");
     b.type = "button";
@@ -50,7 +50,7 @@
     items[k] = b;
     legendEl.append(b);
   }
-  legendEl.insertAdjacentHTML("beforeend", `<div class="lg-title">Colore Della Luce</div><div class="colours">${[
+  legendEl.insertAdjacentHTML("beforeend", `<h2 class="lg-title">Colore Della Luce</h2><div class="colours">${[
     ["#ffff55", "Non Indicato"], ["#cceeff", "LED"], ["#ffb000", "Sodio"], ["#ffe0bb", "Fluorescente"], ["#aaffdd", "Mercurio"], ["#ff5e00", "Gas"], ["#ffffff", "Bianca"],
   ].map(([c, n]) => `<span style="--c:${c}"><i></i>${n}</span>`).join("")}</div>`);
 
@@ -366,7 +366,6 @@
     update();
   }
   map.on("moveend", update);
-  map.on("load", update);
 
   const isLit = (v) => v !== "no" && v !== "disused";
   const dashOf = (v) => (v === "limited" || v === "interval" ? "dashed" : v === "automatic" ? "dotted" : "solid");
@@ -522,13 +521,53 @@
   const footer = (type, f, at) => `<div class="links"><a href="https://www.openstreetmap.org/${type}/${f.num}" target="_blank" rel="noopener">OSM ${type}/${f.num}</a></div>
       ${UI.editButtons(type, f.num, at, CHANGESET)}${UI.tagsTable(f.tags)}</div>`;
 
+  const lightTitle = (f) => {
+    const l = f.light, ref = first(f.tags, "lamp_ref", "ref");
+    return `${l.source === "aviation" && NAV[l.nav] ? NAV[l.nav] : SOURCE[l.source] || "Sorgente luminosa"}${ref ? ` ${ref}` : ""}`;
+  };
+  const WAY = { footway: "Percorso pedonale", pedestrian: "Area pedonale", steps: "Scale", cycleway: "Pista ciclabile", path: "Sentiero", service: "Strada di servizio" };
+  const streetTitle = (f) => f.tags.name || (WAY[f.tags.highway] ? `${WAY[f.tags.highway]} senza nome` : "Strada senza nome");
+
+  // Oggetti nella vista, dal più vicino al centro: è l'elenco da cui si aprono senza mouse.
+  // Quasi nessun lampione ha un nome, quindi si dice quanto dista e in che direzione.
+  const POINTS = ["nord", "nord-est", "est", "sud-est", "sud", "sud-ovest", "ovest", "nord-ovest"];
+  function objectsInView() {
+    const b = map.getBounds(), c = map.getCenter(), kx = 111320 * Math.cos((c.lat * Math.PI) / 180), ky = 111320, out = [];
+    const flat = ([lon, lat]) => [(lon - c.lng) * kx, (lat - c.lat) * ky]; // metri dal centro
+    const add = (f, title, what, [x, y], open) => {
+      const d = Math.hypot(x, y), m = d < 100 ? Math.round(d) : Math.round(d / 10) * 10;
+      const towards = POINTS[Math.round((Math.atan2(x, y) * 4) / Math.PI + 8) % 8];
+      out.push({ id: f.id, d, title, detail: [what, m < 5 ? "al centro della mappa" : `${NUM.format(m)} m a ${towards}`].filter(Boolean).join(" · "), open });
+    };
+    for (const f of shown.values()) {
+      if (f.light) {
+        const at = f.geometry.coordinates;
+        if (b.contains(at)) add(f, lightTitle(f), word(METHOD, f.light.method), flat(at), () => openLight(f.id, at));
+      } else if (inView(f.box, b)) {
+        const at = nearestTo(f.geometry, flat);
+        add(f, streetTitle(f), f.kind === "lit" ? "Illuminata" : "Non illuminata", at, () => openStreet(f.id, { lng: c.lng + at[0] / kx, lat: c.lat + at[1] / ky }));
+      }
+    }
+    return out.sort((p, q) => p.d - q.d);
+  }
+  // Il punto di una strada più vicino al centro (0, 0).
+  function nearestTo(geometry, flat) {
+    const line = (geometry.type === "Polygon" ? geometry.coordinates[0] : geometry.coordinates).map(flat);
+    let best = line[0];
+    for (let i = 1; i < line.length; i++) {
+      const [ax, ay] = line[i - 1], dx = line[i][0] - ax, dy = line[i][1] - ay, len = dx * dx + dy * dy;
+      const t = len ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len)) : 0, p = [ax + t * dx, ay + t * dy];
+      if (Math.hypot(...p) < Math.hypot(...best)) best = p;
+    }
+    return best;
+  }
+
   function openLight(id, centre) { // centre: la luce cliccata, su un palo che ne ha più di una
     const f = shown.get(id);
     if (!f) return;
     const t = f.tags, l = f.light, at = f.geometry.coordinates;
-    const ref = first(t, "lamp_ref", "ref");
     UI.openDetails(centre, null, id).setHTML(`<div class="popup">
-      <h3>${esc(l.source === "aviation" && NAV[l.nav] ? NAV[l.nav] : SOURCE[l.source] || "Sorgente luminosa")}${ref ? ` ${esc(ref)}` : ""}</h3>
+      <h2>${esc(lightTitle(f))}</h2>
       ${table([["Operatore", first(t, "lamp_operator", "operator") || "Non indicato"], ["Tipo di lampada", word(METHOD, l.method)], ["Colore", l.colour],
         ["Supporto", word(MOUNT, l.mount)], ["Altezza", metres(t.height)], ["Altezza della luce", metres(t["light:height"])], ["Larghezza", metres(t.width)],
         ["Direzione", l.directions.join(", ")], ["Sorgenti luminose", +t["light:count"] > 1 ? t["light:count"] : ""],
@@ -540,7 +579,7 @@
     const f = shown.get(id);
     if (!f) return;
     const t = f.tags;
-    UI.openDetails(at, null, id).setHTML(`<div class="popup"><h3>${esc(t.name || "Strada senza nome")}</h3>
+    UI.openDetails(at, null, id).setHTML(`<div class="popup"><h2>${esc(streetTitle(f))}</h2>
       ${table([["Illuminata", LIT[t.lit] || t.lit]])}
       ${footer("way", f, [at.lng, at.lat])}`);
   }
@@ -558,6 +597,7 @@
       UI.setStatus("bad", "API non raggiungibile", `<div>${esc(API)}</div>`);
     }
   }
+  update(); // subito, senza aspettare la mappa di base
   loadStatus();
   setInterval(loadStatus, 5 * 60 * 1000);
 })();
