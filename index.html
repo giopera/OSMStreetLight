@@ -5,7 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Lampioni · Lampioni e strade illuminate su OpenStreetMap</title>
   <meta name="description" content="I lampioni, i fari, le luci di aviazione e le strade illuminate italiane presenti su OpenStreetMap.">
-  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <link rel="canonical" href="https://lights.giope.re/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="giope.re">
+  <meta property="og:locale" content="it_IT">
+  <meta property="og:url" content="https://lights.giope.re/">
+  <meta property="og:title" content="Lampioni: le luci e le strade illuminate su OSM">
+  <meta property="og:description" content="I lampioni, i fari, le luci di aviazione e le strade illuminate italiane presenti su OpenStreetMap.">
+  <meta property="og:image" content="https://lights.giope.re/og.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Mappa d'Italia di notte, con i lampioni di OpenStreetMap come punti di luce">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="preconnect" href="https://api.maptiler.com" crossorigin>
+  <!-- MapLibre GL JS 4.7.1 (BSD-3-Clause), pubblicata con il sito. -->
+  <link rel="stylesheet" href="vendor/maplibre-gl.css">
   <link rel="stylesheet" href="ui.css">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -17,7 +31,7 @@
     <div id="panel-body" class="panel-body">
       <section id="legend" aria-label="Legenda e filtri"></section>
       <section aria-label="Mappa di base">
-        <div class="lg-title">Luminosità Della Mappa</div>
+        <h2 class="lg-title">Luminosità Della Mappa</h2>
         <label class="slider"><input id="brightness" type="range" min="10" max="100" step="5" aria-label="Luminosità della mappa di base"></label>
       </section>
       <div id="about">
@@ -28,7 +42,7 @@
     </div>
   </aside>
 
-  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="vendor/maplibre-gl.js"></script>
   <script src="ui.js"></script>
   <script src="config.js"></script>
   <script src="app.js"></script>

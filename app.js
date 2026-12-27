@@ -8,7 +8,6 @@
   const cfg = window.LIGHTS_CONFIG;
   const params = new URLSearchParams(location.search);
   const API = (params.get("api") || cfg.apiUrl).replace(/\/+$/, "");
-  const NUM = new Intl.NumberFormat("it-IT");
   const DATE_FMT = new Intl.DateTimeFormat("it-IT", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Rome" });
   function readJSON(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (err) { return null; } }
 
@@ -34,7 +33,7 @@
   if (params.has("streets_unlit")) on.add("unlit");
   const legendEl = document.getElementById("legend");
   const items = {};
-  legendEl.innerHTML = '<div class="lg-title">Luci E Strade <span class="lg-scope">nella vista</span></div>';
+  legendEl.innerHTML = '<h2 class="lg-title">Luci E Strade <span class="lg-scope">nella vista</span></h2>';
   for (const [k, symbol, name, desc] of LAYERS) {
     const b = document.createElement("button");
     b.type = "button";
@@ -42,15 +41,14 @@
     b.setAttribute("aria-pressed", String(on.has(k)));
     b.innerHTML = `${symbol}<span class="name">${name}</span><span class="lg-n"></span><span class="tip">${desc}</span>`;
     b.addEventListener("click", () => {
-      on.has(k) ? on.delete(k) : on.add(k);
-      b.setAttribute("aria-pressed", String(on.has(k)));
+      setLayer(k, !on.has(k));
       localStorage.setItem("lt-layers", JSON.stringify([...on]));
       update();
     });
     items[k] = b;
     legendEl.append(b);
   }
-  legendEl.insertAdjacentHTML("beforeend", `<div class="lg-title">Colore Della Luce</div><div class="colours">${[
+  legendEl.insertAdjacentHTML("beforeend", `<h2 class="lg-title">Colore Della Luce</h2><div class="colours">${[
     ["#ffff55", "Non Indicato"], ["#cceeff", "LED"], ["#ffb000", "Sodio"], ["#ffe0bb", "Fluorescente"], ["#aaffdd", "Mercurio"], ["#ff5e00", "Gas"], ["#ffffff", "Bianca"],
   ].map(([c, n]) => `<span style="--c:${c}"><i></i>${n}</span>`).join("")}</div>`);
 
@@ -282,7 +280,9 @@
       if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
       const { cells } = await res.json();
       if (glowError) { glowError = null; scheduleRender(); }
-      return { data: await createImageBitmap(drawGlow(cells, z, x, y)) };
+      const data = await createImageBitmap(drawGlow(cells, z, x, y));
+      UI.drawn();
+      return { data };
     } catch (err) {
       if (err.name !== "AbortError") { glowError = err; scheduleRender(); }
       throw err;
@@ -366,7 +366,6 @@
     update();
   }
   map.on("moveend", update);
-  map.on("load", update);
 
   const isLit = (v) => v !== "no" && v !== "disused";
   const dashOf = (v) => (v === "limited" || v === "interval" ? "dashed" : v === "automatic" ? "dotted" : "solid");
@@ -437,9 +436,7 @@
       return;
     }
     linked = null;
-    const layer = f.light ? f.light.layer : f.kind;
-    on.add(layer);
-    items[layer]?.setAttribute("aria-pressed", "true");
+    setLayer(f.light ? f.light.layer : f.kind, true);
     shown.set(f.id, f);
     if (f.light) openLight(f.id, f.points[0].geometry.coordinates);
     else {
@@ -459,9 +456,9 @@
     const showGlow = on.has("lamps") && (!detail || !!holding || lights.state().loading);
     if (map.getLayer("glow")) map.setLayoutProperty("glow", "visibility", showGlow ? "visible" : "none");
     for (const [k] of LAYERS) items[k].querySelector(".lg-n").textContent = "";
-    if (!detail && on.has("lamps") && total.n != null) items.lamps.querySelector(".lg-n").textContent = NUM.format(total.n);
+    if (!detail && on.has("lamps") && total.n != null) items.lamps.querySelector(".lg-n").textContent = UI.num(total.n);
     notices(detail);
-    if (!detail && on.has("lamps") && holding) return;
+    if (!detail && on.has("lamps") && holding) return UI.refreshObjects();
     shown = new Map();
     const points = [], ways = [], needed = new Set();
     blinking = false;
@@ -480,7 +477,7 @@
         shown.set(f.id, f);
         ways.push(f.line);
       }
-      for (const [k] of LAYERS) if (counts[k] != null) items[k].querySelector(".lg-n").textContent = NUM.format(counts[k]);
+      for (const [k] of LAYERS) if (counts[k] != null) items[k].querySelector(".lg-n").textContent = UI.num(counts[k]);
     }
     setData("streets", ways);
     const turn = (render.turn = (render.turn || 0) + 1);
@@ -488,14 +485,28 @@
       const data = await loadIcon(n);
       if (data && !map.hasImage("light|" + n)) map.addImage("light|" + n, data);
     }));
+    if (detail && points.length + ways.length) UI.drawn();
+    UI.refreshObjects();
     if (turn === render.turn && setData("lights", points) && detail && showGlow) hold();
     if (linked && detail) openLinked();
+  }
+  function setLayer(k, active) {
+    active ? on.add(k) : on.delete(k);
+    items[k]?.setAttribute("aria-pressed", String(active));
+  }
+  function showAll() {
+    for (const [k] of LAYERS) setLayer(k, true);
+    localStorage.setItem("lt-layers", JSON.stringify([...on]));
+    update();
   }
   function notices(detail) {
     // state() elenca le tile da 1 km della vista: da lontano sono milioni e bloccano la pagina.
     const st = detail ? [lights.state(), streets.state()] : [];
     const failed = detail ? st[0].failed || st[1].failed : on.has("lamps") && glowError;
-    if (failed) UI.notice(UI.errorText(failed), "Riprova", retry);
+    const hidden = !LAYERS.some(([k]) => on.has(k)); // i livelli spenti all'inizio non sono un filtro
+    UI.setFiltered(hidden, showAll);
+    if (failed) UI.dataError(failed, retry);
+    else if (hidden) UI.notice("");
     else if (detail && st.some((s) => s.truncated)) UI.notice("Troppi oggetti in questa zona: ne vedi solo una parte");
     else if (!detail && (on.has("lit") || on.has("unlit") || !on.has("lamps")))
       UI.notice("Avvicinati per vedere le strade e le altre luci", "Ingrandisci", () => map.easeTo({ zoom: DETAIL_ZOOM + 0.5 }));
@@ -520,15 +531,55 @@
   const table = (rows) => { const r = rows.filter(([, v]) => v); return r.length ? `<table>${r.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join("")}</table>` : ""; };
   const CHANGESET = { comment: "Illuminazione stradale", hashtags: "#lampioni" };
   const footer = (type, f, at) => `<div class="links"><a href="https://www.openstreetmap.org/${type}/${f.num}" target="_blank" rel="noopener">OSM ${type}/${f.num}</a></div>
-      ${UI.editButtons(type, f.num, at, CHANGESET)}${UI.tagsTable(f.tags)}</div>`;
+      ${UI.editButtons(type, f.num, at, CHANGESET, { plain: true })}${UI.tagsTable(f.tags)}</div>`;
+
+  const lightTitle = (f) => {
+    const l = f.light, ref = first(f.tags, "lamp_ref", "ref");
+    return `${l.source === "aviation" && NAV[l.nav] ? NAV[l.nav] : SOURCE[l.source] || "Sorgente luminosa"}${ref ? ` ${ref}` : ""}`;
+  };
+  const WAY = { footway: "Percorso pedonale", pedestrian: "Area pedonale", steps: "Scale", cycleway: "Pista ciclabile", path: "Sentiero", service: "Strada di servizio" };
+  const streetTitle = (f) => f.tags.name || (WAY[f.tags.highway] ? `${WAY[f.tags.highway]} senza nome` : "Strada senza nome");
+
+  // Righe dell'elenco da cui gli oggetti nella vista si aprono senza mouse; ui.js le ordina
+  // per distanza dal centro, che per lampioni senza nome è l'unico modo di distinguerli.
+  const LAMP = { led: "#cceeff", orange: "#ffb000", fluorescent: "#ffe0bb", mercury: "#aaffdd", gas: "#ff5e00", white: "#ffffff",
+    blue: "#6fa8ff", red: "#ff5a5a", green: "#4ade80", redwhite: "#ff9a9a" };
+  function objectsInView() {
+    if (map.getZoom() < DETAIL_ZOOM) return "Avvicinati per vedere le singole luci e strade";
+    const b = map.getBounds(), c = map.getCenter(), rows = [];
+    for (const f of shown.values()) {
+      if (f.light) {
+        const at = f.geometry.coordinates, l = f.light;
+        if (b.contains(at)) rows.push({ id: f.id, title: lightTitle(f), sub: word(METHOD, l.method), at,
+          color: l.source === "xmas" ? "#4ade80" : LAMP[colourOf(l)] || "#ffff55" });
+      } else if (inView(f.box, b)) {
+        rows.push({ id: f.id, title: streetTitle(f), sub: f.kind === "lit" ? "Illuminata" : "Non illuminata", at: nearestTo(f.geometry, [c.lng, c.lat]),
+          color: f.kind === "lit" ? "#ffd97a" : "#e0565b" });
+      }
+    }
+    return rows;
+  }
+  UI.setObjects({ title: "Luci e strade nella vista", rows: objectsInView,
+    open: ({ id, at }) => (id[0] === "n" ? openLight(id, at) : openStreet(id, { lng: at[0], lat: at[1] })) });
+  // Il punto di una strada più vicino a un altro, che è quasi sempre dentro la vista.
+  function nearestTo(geometry, [lng, lat]) {
+    const k = Math.cos((lat * Math.PI) / 180); // un grado di longitudine è più corto
+    const line = (geometry.type === "Polygon" ? geometry.coordinates[0] : geometry.coordinates).map((p) => [(p[0] - lng) * k, p[1] - lat]);
+    let best = line[0];
+    for (let i = 1; i < line.length; i++) {
+      const [ax, ay] = line[i - 1], dx = line[i][0] - ax, dy = line[i][1] - ay, len = dx * dx + dy * dy;
+      const t = len ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len)) : 0, p = [ax + t * dx, ay + t * dy];
+      if (Math.hypot(...p) < Math.hypot(...best)) best = p;
+    }
+    return [lng + best[0] / k, lat + best[1]];
+  }
 
   function openLight(id, centre) { // centre: la luce cliccata, su un palo che ne ha più di una
     const f = shown.get(id);
     if (!f) return;
     const t = f.tags, l = f.light, at = f.geometry.coordinates;
-    const ref = first(t, "lamp_ref", "ref");
     UI.openDetails(centre, null, id).setHTML(`<div class="popup">
-      <h3>${esc(l.source === "aviation" && NAV[l.nav] ? NAV[l.nav] : SOURCE[l.source] || "Sorgente luminosa")}${ref ? ` ${esc(ref)}` : ""}</h3>
+      <h2>${esc(lightTitle(f))}</h2>
       ${table([["Operatore", first(t, "lamp_operator", "operator") || "Non indicato"], ["Tipo di lampada", word(METHOD, l.method)], ["Colore", l.colour],
         ["Supporto", word(MOUNT, l.mount)], ["Altezza", metres(t.height)], ["Altezza della luce", metres(t["light:height"])], ["Larghezza", metres(t.width)],
         ["Direzione", l.directions.join(", ")], ["Sorgenti luminose", +t["light:count"] > 1 ? t["light:count"] : ""],
@@ -540,7 +591,7 @@
     const f = shown.get(id);
     if (!f) return;
     const t = f.tags;
-    UI.openDetails(at, null, id).setHTML(`<div class="popup"><h3>${esc(t.name || "Strada senza nome")}</h3>
+    UI.openDetails(at, null, id).setHTML(`<div class="popup"><h2>${esc(streetTitle(f))}</h2>
       ${table([["Illuminata", LIT[t.lit] || t.lit]])}
       ${footer("way", f, [at.lng, at.lat])}`);
   }
@@ -558,6 +609,7 @@
       UI.setStatus("bad", "API non raggiungibile", `<div>${esc(API)}</div>`);
     }
   }
+  update(); // subito, senza aspettare la mappa di base
   loadStatus();
   setInterval(loadStatus, 5 * 60 * 1000);
 })();
