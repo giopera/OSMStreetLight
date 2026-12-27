@@ -495,7 +495,7 @@
     items[k]?.setAttribute("aria-pressed", String(active));
   }
   function showAll() {
-    for (const [k] of LAYERS) setLayer(k, true);
+    for (const k of DEFAULTS) setLayer(k, true);
     localStorage.setItem("lt-layers", JSON.stringify([...on]));
     update();
   }
@@ -503,10 +503,10 @@
     // state() elenca le tile da 1 km della vista: da lontano sono milioni e bloccano la pagina.
     const st = detail ? [lights.state(), streets.state()] : [];
     const failed = detail ? st[0].failed || st[1].failed : on.has("lamps") && glowError;
-    const hidden = !LAYERS.some(([k]) => on.has(k)); // i livelli spenti all'inizio non sono un filtro
-    UI.setFiltered(hidden, showAll);
+    const none = !LAYERS.some(([k]) => on.has(k));
+    UI.setFiltered(DEFAULTS.some((k) => !on.has(k)), showAll); // i livelli spenti all'inizio non sono un filtro
     if (failed) UI.dataError(failed, retry);
-    else if (hidden) UI.notice("");
+    else if (none) UI.notice("");
     else if (detail && st.some((s) => s.truncated)) UI.notice("Troppi oggetti in questa zona: ne vedi solo una parte");
     else if (!detail && (on.has("lit") || on.has("unlit") || !on.has("lamps")))
       UI.notice("Avvicinati per vedere le strade e le altre luci", "Ingrandisci", () => map.easeTo({ zoom: DETAIL_ZOOM + 0.5 }));
