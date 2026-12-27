@@ -34,7 +34,7 @@
   if (params.has("streets_unlit")) on.add("unlit");
   const legendEl = document.getElementById("legend");
   const items = {};
-  legendEl.innerHTML = '<div class="lg-title">Cosa Mostrare <span class="lg-scope">nella vista</span></div>';
+  legendEl.innerHTML = '<div class="lg-title">Luci E Strade <span class="lg-scope">nella vista</span></div>';
   for (const [k, symbol, name, desc] of LAYERS) {
     const b = document.createElement("button");
     b.type = "button";

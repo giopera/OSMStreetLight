@@ -5,3 +5,4 @@
 .colours { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; margin: 2px 8px 6px; font-size: 13px; color: var(--muted); }
 .colours span { display: flex; align-items: center; gap: 7px; }
 .colours i { width: 11px; height: 11px; flex: none; border-radius: 50%; background: var(--c); box-shadow: 0 0 6px var(--c); }
+.explained .lg-item .tip { padding-left: 28px; } /* i simboli sono più larghi che sugli altri siti */
