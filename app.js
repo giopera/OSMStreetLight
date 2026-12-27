@@ -503,10 +503,10 @@
     // state() elenca le tile da 1 km della vista: da lontano sono milioni e bloccano la pagina.
     const st = detail ? [lights.state(), streets.state()] : [];
     const failed = detail ? st[0].failed || st[1].failed : on.has("lamps") && glowError;
-    UI.dataError(failed || null, retry);
     const hidden = !LAYERS.some(([k]) => on.has(k)); // i livelli spenti all'inizio non sono un filtro
     UI.setFiltered(hidden, showAll);
-    if (failed || hidden) UI.notice("");
+    if (failed) UI.dataError(failed, retry);
+    else if (hidden) UI.notice("");
     else if (detail && st.some((s) => s.truncated)) UI.notice("Troppi oggetti in questa zona: ne vedi solo una parte");
     else if (!detail && (on.has("lit") || on.has("unlit") || !on.has("lamps")))
       UI.notice("Avvicinati per vedere le strade e le altre luci", "Ingrandisci", () => map.easeTo({ zoom: DETAIL_ZOOM + 0.5 }));
